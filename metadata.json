@@ -1,0 +1,6 @@
+{
+  "name": "ChantierPro DZ",
+  "description": "Application mobile-first de gestion de devis, factures, chantiers et paiements en DZD pour les artisans en Algérie.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

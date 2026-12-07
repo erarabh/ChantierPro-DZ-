@@ -1,0 +1,206 @@
+import type { CatalogItem } from '../types';
+
+export const DEFAULT_CATALOG: CatalogItem[] = [
+  // Plomberie
+  {
+    id: 'cat_p1',
+    category: 'plumbing',
+    description: 'Installation réseau multicouche eau chaude/froide',
+    unit: 'ml',
+    unitPrice: 1400,
+    isFavorite: true,
+  },
+  {
+    id: 'cat_p2',
+    category: 'plumbing',
+    description: 'Pose et raccordement chaudière murale 24 kW',
+    unit: 'u',
+    unitPrice: 32000,
+    isFavorite: true,
+  },
+  {
+    id: 'cat_p3',
+    category: 'plumbing',
+    description: 'Pose radiateur aluminium avec vannes thermostatiques',
+    unit: 'u',
+    unitPrice: 14000,
+  },
+  {
+    id: 'cat_p4',
+    category: 'plumbing',
+    description: 'Pose WC complet (monobloc ou suspendu)',
+    unit: 'u',
+    unitPrice: 12000,
+  },
+  {
+    id: 'cat_p5',
+    category: 'plumbing',
+    description: 'Pose meuble vasque + mitigeur + siphon',
+    unit: 'u',
+    unitPrice: 10000,
+  },
+  {
+    id: 'cat_p6',
+    category: 'plumbing',
+    description: 'Recherche et réparation fuite encastrée',
+    unit: 'forfait',
+    unitPrice: 15000,
+    isFavorite: true,
+  },
+  {
+    id: 'cat_p7',
+    category: 'plumbing',
+    description: 'Pose chauffe-eau gaz / électrique avec sécurité',
+    unit: 'u',
+    unitPrice: 9500,
+  },
+
+  // Électricité
+  {
+    id: 'cat_e1',
+    category: 'electricity',
+    description: 'Installation point lumineux / spot LED encastré',
+    unit: 'u',
+    unitPrice: 1800,
+  },
+  {
+    id: 'cat_e2',
+    category: 'electricity',
+    description: 'Pose prise de courant 16A avec terre',
+    unit: 'u',
+    unitPrice: 1600,
+  },
+  {
+    id: 'cat_e3',
+    category: 'electricity',
+    description: 'Câblage et pose tableau électrique modulaire complet',
+    unit: 'forfait',
+    unitPrice: 28000,
+  },
+  {
+    id: 'cat_e4',
+    category: 'electricity',
+    description: 'Saignée mur, passage gaine ICTA et tirage fil',
+    unit: 'ml',
+    unitPrice: 1100,
+  },
+  {
+    id: 'cat_e5',
+    category: 'electricity',
+    description: 'Alimentation dédiée climatiseur avec disjoncteur 20A',
+    unit: 'u',
+    unitPrice: 7500,
+  },
+
+  // Peinture
+  {
+    id: 'cat_pe1',
+    category: 'painting',
+    description: 'Préparation, grattage et 2 couches enduit lissage',
+    unit: 'm²',
+    unitPrice: 650,
+  },
+  {
+    id: 'cat_pe2',
+    category: 'painting',
+    description: 'Peinture acrylique satinée (2 couches)',
+    unit: 'm²',
+    unitPrice: 550,
+  },
+  {
+    id: 'cat_pe3',
+    category: 'painting',
+    description: 'Peinture décorative (Stucco / Sablé / Velours)',
+    unit: 'm²',
+    unitPrice: 1400,
+  },
+  {
+    id: 'cat_pe4',
+    category: 'painting',
+    description: 'Peinture façade extérieure hydrofuge',
+    unit: 'm²',
+    unitPrice: 900,
+  },
+  {
+    id: 'cat_pe5',
+    category: 'painting',
+    description: 'Mise en peinture porte bois + cadre (laque)',
+    unit: 'u',
+    unitPrice: 6500,
+  },
+
+  // Carrelage
+  {
+    id: 'cat_c1',
+    category: 'tiling',
+    description: 'Pose carrelage sol (colle flex + jointoiement)',
+    unit: 'm²',
+    unitPrice: 1800,
+    isFavorite: true,
+  },
+  {
+    id: 'cat_c2',
+    category: 'tiling',
+    description: 'Pose faïence murale salle de bain / cuisine',
+    unit: 'm²',
+    unitPrice: 2200,
+  },
+  {
+    id: 'cat_c3',
+    category: 'tiling',
+    description: 'Pose dalle de sol grand format (60×120 / 80×80)',
+    unit: 'm²',
+    unitPrice: 2600,
+  },
+  {
+    id: 'cat_c4',
+    category: 'tiling',
+    description: 'Pose plinthes assorties',
+    unit: 'ml',
+    unitPrice: 450,
+  },
+  {
+    id: 'cat_c5',
+    category: 'tiling',
+    description: 'Ragréage autolissant avant pose',
+    unit: 'm²',
+    unitPrice: 900,
+  },
+
+  // Maçonnerie
+  {
+    id: 'cat_m1',
+    category: 'masonry',
+    description: 'Montage cloison brique creuse (10 ou 15 cm)',
+    unit: 'm²',
+    unitPrice: 2400,
+  },
+  {
+    id: 'cat_m2',
+    category: 'masonry',
+    description: 'Enduit ciment (dressage mur intérieur/extérieur)',
+    unit: 'm²',
+    unitPrice: 1200,
+  },
+  {
+    id: 'cat_m3',
+    category: 'masonry',
+    description: 'Chape ciment lissée (ép. 4 à 6 cm)',
+    unit: 'm²',
+    unitPrice: 1500,
+  },
+  {
+    id: 'cat_m4',
+    category: 'masonry',
+    description: 'Démolition cloison + évacuation des gravats',
+    unit: 'forfait',
+    unitPrice: 18000,
+  },
+  {
+    id: 'cat_m5',
+    category: 'masonry',
+    description: 'Étanchéité terrasse / douche (bitume ou résine)',
+    unit: 'm²',
+    unitPrice: 2300,
+  },
+];

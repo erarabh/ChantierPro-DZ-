@@ -1,0 +1,330 @@
+import type { AppState } from '../types';
+import { DEFAULT_CATALOG } from './catalog';
+
+export const STORAGE_KEY = 'chantierpro_dz_state_v1';
+export const FREE_QUOTE_LIMIT = 3;
+
+export const SEED_STATE: AppState = {
+  language: 'fr',
+  whatsappLang: 'fr',
+  userQuotesCreated: 0,
+  catalog: DEFAULT_CATALOG,
+  profile: {
+    businessName: 'Karim Benali',
+    specialty: 'Plombier Chauffagiste & Rénovation',
+    phone: '0554 18 42 90',
+    address: 'Hydra, Alger',
+    nif: '189160104582100',
+    nis: '098916010042512',
+    ccpRip: 'CCP 0021458963 clé 42 · RIP 00799999002145896342',
+    accountHolder: '',
+    defaultDepositPercent: 40,
+  },
+  clients: [
+    {
+      id: 'cli_1',
+      name: 'Mohamed Amine Khelifi',
+      phone: '0550 74 21 88',
+      city: 'Bab Ezzouar, Alger',
+      note: 'Rénovation appartement F4 — Cité 8 Mai 1945',
+      createdAt: '2026-10-12',
+    },
+    {
+      id: 'cli_2',
+      name: 'Yasmine Boudjemaa',
+      phone: '0661 39 55 12',
+      city: 'Bir Mourad Raïs, Alger',
+      note: 'Cabinet médical — Travaux chauffage et sanitaire',
+      createdAt: '2026-11-03',
+    },
+    {
+      id: 'cli_3',
+      name: 'Sofiane Meziane',
+      phone: '0772 88 10 43',
+      city: 'Chéraga, Alger',
+      note: 'Villa R+1 — Extension cuisine et buanderie',
+      createdAt: '2026-11-24',
+    },
+  ],
+  quotes: [
+    {
+      id: 'quo_1',
+      number: 'DEV-2026-001',
+      invoiceNumber: 'FAC-2026-001',
+      clientId: 'cli_1',
+      title: 'Rénovation salle de bain complète',
+      status: 'invoiced',
+      tvaEnabled: false,
+      tvaRate: 19,
+      depositPercent: 40,
+      createdAt: '2026-11-05',
+      dueDate: '2026-11-28',
+      notes: 'Garantie étanchéité 12 mois. Évacuation des gravats incluse.',
+      lines: [
+        {
+          id: 'ln_1',
+          description: 'Dépose ancien sanitaire et faïence murale',
+          quantity: 1,
+          unit: 'forfait',
+          unitPrice: 18000,
+        },
+        {
+          id: 'ln_2',
+          description: 'Installation réseau multicouche eau chaude/froide',
+          quantity: 22,
+          unit: 'ml',
+          unitPrice: 1400,
+        },
+        {
+          id: 'ln_3',
+          description: 'Pose faïence murale & carrelage antidérapant',
+          quantity: 24,
+          unit: 'm²',
+          unitPrice: 2200,
+        },
+        {
+          id: 'ln_4',
+          description: 'Pose receveur douche italienne, WC et meuble vasque',
+          quantity: 1,
+          unit: 'forfait',
+          unitPrice: 43400,
+        },
+      ],
+    },
+    {
+      id: 'quo_2',
+      number: 'DEV-2026-002',
+      clientId: 'cli_2',
+      title: 'Installation chauffage central mural',
+      status: 'accepted',
+      tvaEnabled: false,
+      tvaRate: 19,
+      depositPercent: 40,
+      createdAt: '2026-11-20',
+      dueDate: '2026-12-18',
+      notes: 'Chaudière fournie par la cliente. Mise en service incluse.',
+      lines: [
+        {
+          id: 'ln_5',
+          description: 'Fixation et raccordement chaudière murale 24 kW',
+          quantity: 1,
+          unit: 'u',
+          unitPrice: 32000,
+        },
+        {
+          id: 'ln_6',
+          description: 'Pose et raccordement radiateurs aluminium',
+          quantity: 5,
+          unit: 'u',
+          unitPrice: 14000,
+        },
+        {
+          id: 'ln_7',
+          description: 'Tirage tuyauterie PER isolée sous gaine',
+          quantity: 45,
+          unit: 'ml',
+          unitPrice: 1600,
+        },
+        {
+          id: 'ln_8',
+          description: 'Purge circuit, test pression et mise en route',
+          quantity: 1,
+          unit: 'forfait',
+          unitPrice: 18000,
+        },
+      ],
+    },
+    {
+      id: 'quo_3',
+      number: 'DEV-2026-003',
+      clientId: 'cli_3',
+      title: 'Plomberie cuisine & buanderie',
+      status: 'sent',
+      tvaEnabled: false,
+      tvaRate: 19,
+      depositPercent: 40,
+      createdAt: '2026-12-01',
+      sentAt: '2026-12-01',
+      dueDate: '2026-12-22',
+      notes: 'Validité du devis : 30 jours.',
+      lines: [
+        {
+          id: 'ln_9',
+          description: 'Alimentation et évacuation évier + lave-vaisselle',
+          quantity: 1,
+          unit: 'forfait',
+          unitPrice: 28000,
+        },
+        {
+          id: 'ln_10',
+          description: 'Point eau & vidange machine à laver buanderie',
+          quantity: 2,
+          unit: 'u',
+          unitPrice: 9500,
+        },
+        {
+          id: 'ln_11',
+          description: 'Pose robinet gaz encastré avec vanne sécurité',
+          quantity: 1,
+          unit: 'u',
+          unitPrice: 14500,
+        },
+      ],
+    },
+    {
+      id: 'quo_4',
+      number: 'DEV-2026-004',
+      clientId: 'cli_1',
+      title: 'Pose chauffe-eau solaire 200L',
+      status: 'draft',
+      tvaEnabled: true,
+      tvaRate: 19,
+      depositPercent: 50,
+      createdAt: '2026-12-04',
+      notes: 'Option TVA 19% activée à titre indicatif.',
+      lines: [
+        {
+          id: 'ln_12',
+          description: 'Installation support terrasse et ballon 200L',
+          quantity: 1,
+          unit: 'forfait',
+          unitPrice: 55000,
+        },
+        {
+          id: 'ln_13',
+          description: 'Raccordement colonne montante cuivre calorifugé',
+          quantity: 16,
+          unit: 'ml',
+          unitPrice: 2500,
+        },
+      ],
+    },
+  ],
+  sites: [
+    {
+      id: 'site_1',
+      quoteId: 'quo_1',
+      clientId: 'cli_1',
+      title: 'Rénovation salle de bain complète',
+      address: 'Cité 8 Mai 1945, Bab Ezzouar, Alger',
+      status: 'in_progress',
+      startDate: '2026-11-12',
+      notes: 'Test pression effectué à 6 bars (OK). Il reste le jointoiement silicone du receveur et la pose du miroir LED.',
+      expenses: [
+        {
+          id: 'exp_1',
+          label: 'Ciment gris + Colle faïence flex (6 sacs)',
+          amount: 4500,
+          date: '2026-11-14',
+        },
+        {
+          id: 'exp_2',
+          label: 'Tube multicouche Ø16/20 + Raccords laiton',
+          amount: 18200,
+          date: '2026-11-16',
+        },
+        {
+          id: 'exp_3',
+          label: 'Siphon inox douche italienne + Silicone sanitaire',
+          amount: 6800,
+          date: '2026-11-22',
+        },
+      ],
+      shoppingList: [
+        { id: 'shp_1', label: 'Cartouches silicone blanc anti-moisissure', quantity: '3 u', checked: false },
+        { id: 'shp_2', label: 'Joint époxy gris perle (seau 5 kg)', quantity: '1 u', checked: false },
+        { id: 'shp_3', label: 'Miroir LED 80×60 + chevilles Fischer', quantity: '1 lot', checked: true },
+      ],
+      photos: [],
+    },
+    {
+      id: 'site_2',
+      quoteId: 'quo_2',
+      clientId: 'cli_2',
+      title: 'Installation chauffage central mural',
+      address: 'Rue des Frères Bouadou, Bir Mourad Raïs',
+      status: 'todo',
+      startDate: '2026-12-10',
+      notes: 'Clés récupérées auprès de la réception. Accès possible dès 08h30.',
+      expenses: [
+        {
+          id: 'exp_4',
+          label: 'Vannes thermostatiques + Tés de réglage (5 kits)',
+          amount: 12500,
+          date: '2026-12-03',
+        },
+      ],
+      shoppingList: [
+        { id: 'shp_4', label: 'Tube PER isolé Ø16 (couronne 50m)', quantity: '1 rouleau', checked: false },
+        { id: 'shp_5', label: 'Raccords à compression Ø16 laiton', quantity: '12 u', checked: false },
+        { id: 'shp_6', label: 'Téflon + filasse + pâte à joint', quantity: '1 kit', checked: false },
+      ],
+      photos: [],
+    },
+  ],
+  payments: [
+    {
+      id: 'pay_1',
+      quoteId: 'quo_1',
+      clientId: 'cli_1',
+      amount: 60000,
+      method: 'cash',
+      date: '2026-11-10',
+      note: 'Acompte démarrage chantier',
+    },
+    {
+      id: 'pay_2',
+      quoteId: 'quo_2',
+      clientId: 'cli_2',
+      amount: 80000,
+      method: 'baridimob',
+      date: '2026-11-25',
+      note: 'Acompte reçu par BaridiMob',
+    },
+  ],
+};
+
+export function loadAppState(): AppState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return SEED_STATE;
+    const parsed = JSON.parse(raw) as Partial<AppState>;
+    if (!parsed || !Array.isArray(parsed.clients) || !Array.isArray(parsed.quotes)) {
+      return SEED_STATE;
+    }
+    return {
+      profile: { ...SEED_STATE.profile, ...(parsed.profile || {}) },
+      clients: parsed.clients,
+      quotes: parsed.quotes,
+      sites: Array.isArray(parsed.sites)
+        ? parsed.sites.map((s) => ({
+            ...s,
+            expenses: Array.isArray(s.expenses) ? s.expenses : [],
+            shoppingList: Array.isArray(s.shoppingList) ? s.shoppingList : [],
+            photos: Array.isArray(s.photos) ? s.photos : [],
+          }))
+        : [],
+      payments: Array.isArray(parsed.payments) ? parsed.payments : [],
+      catalog:
+        Array.isArray(parsed.catalog) && parsed.catalog.length > 0
+          ? parsed.catalog
+          : DEFAULT_CATALOG,
+      userQuotesCreated:
+        typeof parsed.userQuotesCreated === 'number' && parsed.userQuotesCreated >= 0
+          ? Math.floor(parsed.userQuotesCreated)
+          : 0,
+      language: parsed.language === 'ar' ? 'ar' : 'fr',
+      whatsappLang: parsed.whatsappLang === 'darija' ? 'darija' : 'fr',
+    };
+  } catch {
+    return SEED_STATE;
+  }
+}
+
+export function saveAppState(state: AppState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Handle quota exceeded silently; user can still export JSON
+  }
+}
