@@ -57,6 +57,7 @@ interface QuotesViewProps {
   onAddFavoriteLine: (line: QuoteLine) => void;
   onToggleCatalogFavorite: (itemId: string) => void;
   onDeleteCustomCatalogItem: (itemId: string) => void;
+  onToggleAvatarOnPdf: (show: boolean) => void;
   onQuotaExceeded: () => void;
   onNotify: (msg: string) => void;
 }
@@ -81,6 +82,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   onAddFavoriteLine,
   onToggleCatalogFavorite,
   onDeleteCustomCatalogItem,
+  onToggleAvatarOnPdf,
   onQuotaExceeded,
   onNotify,
 }) => {
@@ -1146,6 +1148,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           client={clientMap.get(printQuote.clientId)}
           profile={state.profile}
           lang={state.language}
+          onToggleAvatarOnPdf={onToggleAvatarOnPdf}
           onClose={() => setPrintQuoteId(null)}
         />
       )}

@@ -329,3 +329,161 @@ export function buildShoppingListWhatsAppUrl(
     ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
     : `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
+
+function dataUrlByteSize(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return dataUrl.length;
+  const base64 = dataUrl.slice(commaIdx + 1);
+  return Math.floor((base64.length * 3) / 4);
+}
+
+function loadImageFromFile(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format image invalide.'));
+      img.onload = () => resolve(img);
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Center-crops to a square and compresses under maxBytes (default < 150 Ko).
+ */
+export async function compressSquareAvatarToDataUrl(
+  file: File,
+  maxBytes = 145 * 1024
+): Promise<string> {
+  const img = await loadImageFromFile(file);
+  const side = Math.min(img.width, img.height);
+  const sx = Math.floor((img.width - side) / 2);
+  const sy = Math.floor((img.height - side) / 2);
+
+  for (const dim of [320, 240, 180]) {
+    const canvas = document.createElement('canvas');
+    canvas.width = dim;
+    canvas.height = dim;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas indisponible.');
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
+
+    for (const quality of [0.84, 0.7, 0.56, 0.42]) {
+      const url = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrlByteSize(url) <= maxBytes) {
+        return url;
+      }
+    }
+  }
+  const fallbackCanvas = document.createElement('canvas');
+  fallbackCanvas.width = 160;
+  fallbackCanvas.height = 160;
+  const ctx = fallbackCanvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas indisponible.');
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, 160, 160);
+  return fallbackCanvas.toDataURL('image/jpeg', 0.4);
+}
+
+/**
+ * Resizes proportionally and compresses under maxBytes (default < 250 Ko).
+ */
+export async function compressPortfolioImageToDataUrl(
+  file: File,
+  maxBytes = 240 * 1024
+): Promise<string> {
+  const img = await loadImageFromFile(file);
+
+  for (const maxDim of [960, 760, 600]) {
+    let width = img.width;
+    let height = img.height;
+    if (width > height && width > maxDim) {
+      height = Math.round((height * maxDim) / width);
+      width = maxDim;
+    } else if (height > maxDim) {
+      width = Math.round((width * maxDim) / height);
+      height = maxDim;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas indisponible.');
+    ctx.drawImage(img, 0, 0, width, height);
+
+    for (const quality of [0.8, 0.68, 0.54, 0.42]) {
+      const url = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrlByteSize(url) <= maxBytes) {
+        return url;
+      }
+    }
+  }
+  return compressImageToDataUrl(file, 520, 0.45);
+}
+
+export function buildPortfolioShareMessage(
+  profile: ArtisanProfile,
+  realizationsCount: number,
+  topTitles: string[],
+  msgLang: WhatsAppLang
+): string {
+  const highlights = topTitles
+    .slice(0, 4)
+    .map((title) => `• ${title}`)
+    .join('\n');
+
+  if (msgLang === 'darija') {
+    return [
+      `Salam alikoum, m3akom *${profile.businessName}* — ${profile.specialty}.`,
+      profile.address ? `Mintaqa : ${profile.address}` : '',
+      ``,
+      `Rani ncharek m3akom ba3d el a3mal li khedemthom (${realizationsCount}) :`,
+      highlights,
+      ``,
+      `Ila 3endkom machrou3 wela khidma, b3athli bark hna wela 3ayetli 3la ${profile.phone} n3melkom devis gratuit.`,
+      `Yaatikom saha.`,
+    ]
+      .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+      .join('\n');
+  }
+
+  return [
+    `Bonjour, je suis *${profile.businessName}*, ${profile.specialty}.`,
+    profile.address ? `Zone d'intervention : ${profile.address}` : '',
+    ``,
+    `Voici quelques-unes de mes réalisations récentes (${realizationsCount} projets) :`,
+    highlights,
+    ``,
+    `Vous trouverez ci-joint ma fiche Profil & Réalisations en PDF. N'hésitez pas à me contacter au ${profile.phone} pour un devis gratuit.`,
+    `Cordialement,`,
+    `${profile.businessName}`,
+  ]
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}
+
+export function buildPortfolioWhatsAppUrl(
+  profile: ArtisanProfile,
+  realizationsCount: number,
+  topTitles: string[],
+  msgLang: WhatsAppLang
+): string {
+  const text = buildPortfolioShareMessage(profile, realizationsCount, topTitles, msgLang);
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+export function buildDirectQuoteRequestUrl(
+  profile: ArtisanProfile,
+  msgLang: WhatsAppLang
+): string {
+  const phone = formatPhoneForWhatsApp(profile.phone);
+  const text =
+    msgLang === 'darija'
+      ? `Salam ${profile.businessName}, cheft el portfolio ta3ek w habbit nsaqsik 3la devis.`
+      : `Bonjour ${profile.businessName}, j'ai consulté votre portfolio et je souhaite demander un devis.`;
+  return phone
+    ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/?text=${encodeURIComponent(text)}`;
+}

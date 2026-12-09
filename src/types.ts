@@ -105,6 +105,20 @@ export interface Payment {
   note?: string;
 }
 
+export type PortfolioStage = 'finished' | 'before' | 'after';
+
+export interface PortfolioItem {
+  id: string;
+  title: string;
+  category: CatalogCategory;
+  description: string;
+  stage: PortfolioStage;
+  imageUrl: string;
+  createdAt: string;
+  isDemo?: boolean;
+  sourceSiteId?: string;
+}
+
 export interface ArtisanProfile {
   businessName: string;
   specialty: string;
@@ -114,6 +128,8 @@ export interface ArtisanProfile {
   nis?: string;
   ccpRip?: string;
   accountHolder?: string;
+  avatarDataUrl?: string;
+  showAvatarOnPdf?: boolean;
   defaultDepositPercent: number;
 }
 
@@ -124,6 +140,7 @@ export interface AppState {
   sites: Site[];
   payments: Payment[];
   catalog: CatalogItem[];
+  portfolio: PortfolioItem[];
   userQuotesCreated: number;
   language: Language;
   whatsappLang: WhatsAppLang;

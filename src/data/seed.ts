@@ -3,6 +3,7 @@ import { DEFAULT_CATALOG } from './catalog';
 
 export const STORAGE_KEY = 'chantierpro_dz_state_v1';
 export const FREE_QUOTE_LIMIT = 3;
+export const FREE_PORTFOLIO_LIMIT = 2;
 
 export const SEED_STATE: AppState = {
   language: 'fr',
@@ -18,8 +19,41 @@ export const SEED_STATE: AppState = {
     nis: '098916010042512',
     ccpRip: 'CCP 0021458963 clé 42 · RIP 00799999002145896342',
     accountHolder: '',
+    showAvatarOnPdf: true,
     defaultDepositPercent: 40,
   },
+  portfolio: [
+    {
+      id: 'port_demo_1',
+      title: 'Douche à l’italienne travertin — Bab Ezzouar',
+      category: 'plumbing',
+      description: 'Dépose complète, étanchéité sous carrelage, colonne encastrée et paroi vitrée.',
+      stage: 'after',
+      imageUrl: '/src/assets/images/portfolio_bathroom_algiers_1796841112155.jpg',
+      createdAt: '2026-11-26',
+      isDemo: true,
+    },
+    {
+      id: 'port_demo_2',
+      title: 'Chauffage central & chaudière murale — Bir Mourad Raïs',
+      category: 'plumbing',
+      description: 'Installation chaudière 24 kW, tuyauterie cuivre apparente alignée et radiateur.',
+      stage: 'finished',
+      imageUrl: '/src/assets/images/portfolio_heating_boiler_1796841112700.jpg',
+      createdAt: '2026-11-18',
+      isDemo: true,
+    },
+    {
+      id: 'port_demo_3',
+      title: 'Pose carrelage salon 45 m² — Hydra',
+      category: 'tiling',
+      description: 'Ragréage complet et pose grès cérame 60×120 effet marbre avec plinthes.',
+      stage: 'finished',
+      imageUrl: '/src/assets/images/portfolio_tiling_hydra_1796841112630.jpg',
+      createdAt: '2026-10-30',
+      isDemo: true,
+    },
+  ],
   clients: [
     {
       id: 'cli_1',
@@ -309,6 +343,10 @@ export function loadAppState(): AppState {
         Array.isArray(parsed.catalog) && parsed.catalog.length > 0
           ? parsed.catalog
           : DEFAULT_CATALOG,
+      portfolio:
+        Array.isArray(parsed.portfolio) && parsed.portfolio.length > 0
+          ? parsed.portfolio
+          : SEED_STATE.portfolio,
       userQuotesCreated:
         typeof parsed.userQuotesCreated === 'number' && parsed.userQuotesCreated >= 0
           ? Math.floor(parsed.userQuotesCreated)

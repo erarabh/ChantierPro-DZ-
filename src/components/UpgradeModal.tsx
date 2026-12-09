@@ -2,13 +2,16 @@ import React from 'react';
 import { Check, Crown, MessageCircle, X } from 'lucide-react';
 import type { ArtisanProfile, Language } from '../types';
 import { getTranslations } from '../i18n';
-import { FREE_QUOTE_LIMIT } from '../data/seed';
+import { FREE_PORTFOLIO_LIMIT, FREE_QUOTE_LIMIT } from '../data/seed';
+
+export type UpgradeReason = 'manual' | 'quotes' | 'portfolio';
 
 interface UpgradeModalProps {
   lang: Language;
   profile: ArtisanProfile;
   usedQuotes: number;
-  limitReached: boolean;
+  usedPortfolio: number;
+  reason: UpgradeReason;
   onClose: () => void;
 }
 
@@ -16,12 +19,31 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   lang,
   profile,
   usedQuotes,
-  limitReached,
+  usedPortfolio,
+  reason,
   onClose,
 }) => {
   const t = getTranslations(lang);
-  const clampedUsed = Math.min(usedQuotes, FREE_QUOTE_LIMIT);
-  const pct = Math.min(100, Math.round((clampedUsed / FREE_QUOTE_LIMIT) * 100));
+  const isPortfolioLimit = reason === 'portfolio';
+  const isQuotesLimit = reason === 'quotes';
+
+  const activeUsed = isPortfolioLimit
+    ? Math.min(usedPortfolio, FREE_PORTFOLIO_LIMIT)
+    : Math.min(usedQuotes, FREE_QUOTE_LIMIT);
+  const activeLimit = isPortfolioLimit ? FREE_PORTFOLIO_LIMIT : FREE_QUOTE_LIMIT;
+  const pct = Math.min(100, Math.round((activeUsed / activeLimit) * 100));
+
+  const titleText = isPortfolioLimit
+    ? t.trial.portfolioLimitTitle
+    : isQuotesLimit
+    ? t.trial.limitTitle
+    : t.trial.modalTitle;
+
+  const subtitleText = isPortfolioLimit
+    ? t.trial.portfolioLimitSubtitle(FREE_PORTFOLIO_LIMIT)
+    : isQuotesLimit
+    ? t.trial.limitSubtitle(FREE_QUOTE_LIMIT)
+    : t.trial.manualSubtitle;
 
   const waMessage =
     lang === 'ar'
@@ -47,7 +69,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const waUrl = `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
         {/* Dark slate header */}
         <div className="bg-[#1E293B] text-white px-6 py-5 relative">
@@ -65,12 +87,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           </div>
 
           <h2 className="text-xl font-extrabold tracking-tight pe-8">
-            {limitReached ? t.trial.limitTitle : t.trial.modalTitle}
+            {titleText}
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed">
-            {limitReached
-              ? t.trial.limitSubtitle(FREE_QUOTE_LIMIT)
-              : t.trial.manualSubtitle}
+            {subtitleText}
           </p>
 
           {/* Usage bar */}
@@ -78,13 +98,15 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
             <div className="flex items-center justify-between text-xs text-slate-300 tabular-nums">
               <span>{t.trial.badge}</span>
               <span className="font-semibold text-white">
-                {t.trial.counterLabel(clampedUsed, FREE_QUOTE_LIMIT)}
+                {isPortfolioLimit
+                  ? t.portfolio.limitBanner(activeUsed, FREE_PORTFOLIO_LIMIT)
+                  : t.trial.counterLabel(activeUsed, FREE_QUOTE_LIMIT)}
               </span>
             </div>
             <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${
-                  limitReached ? 'bg-red-400' : 'bg-[#F97316]'
+                  reason !== 'manual' ? 'bg-red-400' : 'bg-[#F97316]'
                 }`}
                 style={{ width: `${pct}%` }}
               />

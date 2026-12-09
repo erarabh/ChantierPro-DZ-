@@ -1,9 +1,20 @@
 import React, { useRef, useState } from 'react';
-import { Crown, Download, HelpCircle, RotateCcw, Upload, X } from 'lucide-react';
+import {
+  Camera,
+  Crown,
+  Download,
+  HelpCircle,
+  Images,
+  Loader2,
+  RotateCcw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import type { AppState, ArtisanProfile } from '../types';
 import { getTranslations } from '../i18n';
 import { FREE_QUOTE_LIMIT } from '../data/seed';
-import { formatTodayISO } from '../utils/format';
+import { compressSquareAvatarToDataUrl, formatTodayISO } from '../utils/format';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
@@ -13,6 +24,7 @@ interface SettingsModalProps {
   onResetDemo: () => void;
   onResetTrial: () => void;
   onOpenGuide: () => void;
+  onOpenPortfolio: () => void;
   onOpenUpgrade: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
@@ -25,12 +37,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetDemo,
   onResetTrial,
   onOpenGuide,
+  onOpenPortfolio,
   onOpenUpgrade,
   onNotify,
   onClose,
 }) => {
   const t = getTranslations(state.language);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const [businessName, setBusinessName] = useState(state.profile.businessName);
@@ -41,9 +55,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [nis, setNis] = useState(state.profile.nis || '');
   const [ccpRip, setCcpRip] = useState(state.profile.ccpRip || '');
   const [accountHolder, setAccountHolder] = useState(state.profile.accountHolder || '');
+  const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(
+    state.profile.avatarDataUrl
+  );
+  const [showAvatarOnPdf, setShowAvatarOnPdf] = useState(
+    state.profile.showAvatarOnPdf !== false
+  );
+  const [avatarLoading, setAvatarLoading] = useState(false);
   const [defaultDepositPercent, setDefaultDepositPercent] = useState(
     state.profile.defaultDepositPercent
   );
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAvatarLoading(true);
+    try {
+      const compressed = await compressSquareAvatarToDataUrl(file);
+      setAvatarDataUrl(compressed);
+      onNotify(t.settings.avatarSuccess);
+    } catch {
+      onNotify(t.settings.avatarError);
+    } finally {
+      setAvatarLoading(false);
+      if (avatarInputRef.current) avatarInputRef.current.value = '';
+    }
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,6 +94,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       nis: nis.trim() || undefined,
       ccpRip: ccpRip.trim() || undefined,
       accountHolder: accountHolder.trim() || undefined,
+      avatarDataUrl: avatarDataUrl || undefined,
+      showAvatarOnPdf,
       defaultDepositPercent: Math.min(100, Math.max(0, Number(defaultDepositPercent) || 0)),
     });
     onNotify(t.settings.saveSuccess);
@@ -106,6 +145,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             Array.isArray(parsed.catalog) && parsed.catalog.length > 0
               ? parsed.catalog
               : state.catalog,
+          portfolio: Array.isArray(parsed.portfolio)
+            ? parsed.portfolio
+            : state.portfolio,
           userQuotesCreated:
             typeof parsed.userQuotesCreated === 'number' && parsed.userQuotesCreated >= 0
               ? Math.floor(parsed.userQuotesCreated)
@@ -147,6 +189,79 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <h3 className="text-sm font-bold text-[#1E293B]">
               {t.settings.profileSection}
             </h3>
+
+            {/* Avatar / Logo Upload */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex items-center gap-3.5">
+                <div className="w-16 h-16 rounded-2xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center shrink-0">
+                  {avatarDataUrl ? (
+                    <img
+                      src={avatarDataUrl}
+                      alt={businessName || 'Logo'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Camera className="w-6 h-6 text-slate-400" />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div>
+                    <p className="text-xs font-bold text-[#1E293B]">
+                      {t.settings.avatarLabel}
+                    </p>
+                    <p className="text-[11px] text-slate-500">{t.settings.avatarHint}</p>
+                  </div>
+
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarUpload}
+                    className="hidden"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      disabled={avatarLoading}
+                      className="min-h-[36px] px-3 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      {avatarLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {avatarDataUrl ? t.settings.changeAvatar : t.settings.uploadAvatar}
+                      </span>
+                    </button>
+
+                    {avatarDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setAvatarDataUrl(undefined)}
+                        className="min-h-[36px] px-2.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t.settings.removeAvatar}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2.5 pt-2 border-t border-slate-200/80 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAvatarOnPdf}
+                  onChange={(e) => setShowAvatarOnPdf(e.target.checked)}
+                  className="w-4 h-4 accent-[#F97316] rounded cursor-pointer"
+                />
+                <span>{t.settings.showAvatarOnPdf}</span>
+              </label>
+            </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -363,6 +478,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               <Crown className="w-4 h-4 text-[#F97316] shrink-0" />
               <span>{t.trial.upgradeCta}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenPortfolio();
+              }}
+              className="w-full min-h-[46px] px-4 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-[#C2410C] text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Images className="w-4 h-4 shrink-0" />
+              <span>{t.settings.openPortfolio}</span>
             </button>
 
             <button

@@ -9,6 +9,7 @@ import {
   FileText,
   HelpCircle,
   Crown,
+  Images,
 } from 'lucide-react';
 import type { AppState, Quote, Site, TabId } from '../types';
 import { getTranslations } from '../i18n';
@@ -31,6 +32,7 @@ interface DashboardViewProps {
   onOpenQuote: (quoteId: string) => void;
   onRemindQuote: (quoteId: string) => void;
   onOpenGuide: () => void;
+  onOpenPortfolio: () => void;
   onOpenUpgrade: () => void;
 }
 
@@ -42,6 +44,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenQuote,
   onRemindQuote,
   onOpenGuide,
+  onOpenPortfolio,
   onOpenUpgrade,
 }) => {
   const t = getTranslations(state.language);
@@ -163,21 +166,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Intro row + Guide & Primary CTA */}
+      {/* Intro row + Portfolio, Guide & Primary CTA */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#1E293B]">
-            {t.dashboard.greeting}, {state.profile.businessName.split(' ')[0]}
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {state.profile.specialty} · {state.profile.address}
-          </p>
+        <div className="flex items-center gap-3.5 min-w-0">
+          {state.profile.avatarDataUrl && (
+            <img
+              src={state.profile.avatarDataUrl}
+              alt={state.profile.businessName}
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border border-slate-200 shrink-0 bg-white"
+            />
+          )}
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#1E293B] truncate">
+              {t.dashboard.greeting}, {state.profile.businessName.split(' ')[0]}
+            </h1>
+            <p className="text-sm text-slate-500 mt-1 truncate">
+              {state.profile.specialty} · {state.profile.address}
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={onOpenPortfolio}
+            className="min-h-[52px] px-3.5 py-3 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-[#1E293B] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Images className="w-4 h-4 text-[#F97316] shrink-0" />
+            <span>{t.portfolio.button}</span>
+          </button>
           <button
             type="button"
             onClick={onOpenGuide}
-            className="min-h-[52px] px-4 py-3 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-[#1E293B] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[52px] px-3.5 py-3 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-[#1E293B] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <HelpCircle className="w-4 h-4 text-[#F97316] shrink-0" />
             <span>{t.guide.button}</span>
@@ -185,7 +205,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={onNewQuote}
-            className="flex-1 sm:flex-initial min-h-[52px] px-6 py-3 rounded-2xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.98] text-white font-semibold text-base flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+            className="flex-1 sm:flex-initial min-h-[52px] px-5 py-3 rounded-2xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.98] text-white font-semibold text-base flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-5 h-5 stroke-[2.5]" />
             <span>{t.dashboard.newQuote}</span>

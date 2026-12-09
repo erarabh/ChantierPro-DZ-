@@ -21,6 +21,8 @@ import type {
   CatalogItem,
   Client,
   Payment,
+  PortfolioItem,
+  PortfolioStage,
   Quote,
   QuoteLine,
   QuoteStatus,
@@ -28,7 +30,13 @@ import type {
   TabId,
   WhatsAppLang,
 } from './types';
-import { FREE_QUOTE_LIMIT, loadAppState, saveAppState, SEED_STATE } from './data/seed';
+import {
+  FREE_PORTFOLIO_LIMIT,
+  FREE_QUOTE_LIMIT,
+  loadAppState,
+  saveAppState,
+  SEED_STATE,
+} from './data/seed';
 import { getTranslations } from './i18n';
 import { formatTodayISO, generateId, nextDocumentNumber } from './utils/format';
 import { DashboardView } from './components/DashboardView';
@@ -38,7 +46,8 @@ import { SitesView } from './components/SitesView';
 import { PaymentsView } from './components/PaymentsView';
 import { SettingsModal } from './components/SettingsModal';
 import { GuideModal } from './components/GuideModal';
-import { UpgradeModal } from './components/UpgradeModal';
+import { UpgradeModal, type UpgradeReason } from './components/UpgradeModal';
+import { PortfolioModal } from './components/PortfolioModal';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { Toast } from './components/Toast';
 
@@ -48,11 +57,23 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
-  const [upgradeLimitReached, setUpgradeLimitReached] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState<UpgradeReason>('manual');
+  const [portfolioOpen, setPortfolioOpen] = useState(false);
+  const [portfolioTab, setPortfolioTab] = useState<'gallery' | 'pro_card'>('gallery');
+  const [portfolioPrefill, setPortfolioPrefill] = useState<{
+    siteId: string;
+    title: string;
+    category: CatalogCategory;
+    description: string;
+    imageUrl?: string;
+    stage?: PortfolioStage;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const openUpgradeModal = useCallback((limitReached: boolean) => {
-    setUpgradeLimitReached(limitReached);
+  const userPortfolioCount = state.portfolio.filter((p) => !p.isDemo).length;
+
+  const openUpgradeModal = useCallback((reason: UpgradeReason) => {
+    setUpgradeReason(reason);
     setUpgradeOpen(true);
   }, []);
 
@@ -128,7 +149,7 @@ export default function App() {
   // Quote handlers
   const handleSaveQuote = (quote: Quote, isNew: boolean) => {
     if (isNew && state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
-      openUpgradeModal(true);
+      openUpgradeModal('quotes');
       return;
     }
     setState((prev) => ({
@@ -181,7 +202,7 @@ export default function App() {
 
   const handleDuplicateQuote = (quoteId: string): Quote | null => {
     if (state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
-      openUpgradeModal(true);
+      openUpgradeModal('quotes');
       return null;
     }
     const source = state.quotes.find((q) => q.id === quoteId);
@@ -353,9 +374,71 @@ export default function App() {
     notify(state.language === 'ar' ? 'تم حذف الدفعة.' : 'Versement supprimé.');
   };
 
-  // Settings handlers
+  // Settings & Portfolio handlers
   const handleSaveProfile = (profile: ArtisanProfile) => {
     setState((prev) => ({ ...prev, profile }));
+  };
+
+  const handleToggleAvatarOnPdf = (showAvatarOnPdf: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, showAvatarOnPdf },
+    }));
+  };
+
+  const handleOpenPortfolio = (tab: 'gallery' | 'pro_card' = 'gallery') => {
+    setPortfolioPrefill(null);
+    setPortfolioTab(tab);
+    setPortfolioOpen(true);
+  };
+
+  const handleAddPortfolioItem = (item: PortfolioItem): boolean => {
+    if (userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
+      openUpgradeModal('portfolio');
+      return false;
+    }
+    setState((prev) => ({
+      ...prev,
+      portfolio: [item, ...prev.portfolio],
+    }));
+    notify(
+      item.sourceSiteId ? t.portfolio.addedFromSite : t.portfolio.addedSuccess
+    );
+    return true;
+  };
+
+  const handleDeletePortfolioItem = (itemId: string) => {
+    setState((prev) => ({
+      ...prev,
+      portfolio: prev.portfolio.filter((p) => p.id !== itemId),
+    }));
+    notify(t.portfolio.deletedSuccess);
+  };
+
+  const handleAddSiteToPortfolio = (site: Site, preferredPhotoUrl?: string) => {
+    if (userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
+      openUpgradeModal('portfolio');
+      return;
+    }
+    const chosenPhoto = preferredPhotoUrl
+      ? site.photos.find((p) => p.dataUrl === preferredPhotoUrl)
+      : site.photos.find((p) => p.stage === 'after') || site.photos[0];
+    const client = state.clients.find((c) => c.id === site.clientId);
+    const titleWithCity = site.address
+      ? `${site.title} — ${site.address}`
+      : client?.city
+      ? `${site.title} — ${client.city}`
+      : site.title;
+    setPortfolioPrefill({
+      siteId: site.id,
+      title: titleWithCity,
+      category: inferDefaultCategory(),
+      description: site.notes.trim(),
+      imageUrl: preferredPhotoUrl || chosenPhoto?.dataUrl,
+      stage: chosenPhoto?.stage === 'before' ? 'before' : 'after',
+    });
+    setPortfolioTab('gallery');
+    setPortfolioOpen(true);
   };
 
   const handleResetDemo = () => {
@@ -368,7 +451,7 @@ export default function App() {
 
   const handleRequestNewQuote = (presetClientId: string | null = null) => {
     if (state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
-      openUpgradeModal(true);
+      openUpgradeModal('quotes');
       return;
     }
     setQuoteClientIntent(presetClientId);
@@ -407,10 +490,18 @@ export default function App() {
       {/* Desktop Sidebar Rail */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:start-0 bg-[#1E293B] text-white z-30">
         <div className="px-6 py-5 border-b border-white/10 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#F97316] flex items-center justify-center shrink-0">
-            <HardHat className="w-5 h-5 text-white" />
-          </div>
-          <span className="text-lg font-extrabold tracking-tight whitespace-nowrap">
+          {state.profile.avatarDataUrl ? (
+            <img
+              src={state.profile.avatarDataUrl}
+              alt={state.profile.businessName}
+              className="w-9 h-9 rounded-xl object-cover border border-[#F97316] shrink-0 bg-white"
+            />
+          ) : (
+            <div className="w-9 h-9 rounded-xl bg-[#F97316] flex items-center justify-center shrink-0">
+              <HardHat className="w-5 h-5 text-white" />
+            </div>
+          )}
+          <span className="text-lg font-extrabold tracking-tight whitespace-nowrap truncate">
             ChantierPro DZ
           </span>
         </div>
@@ -441,7 +532,11 @@ export default function App() {
           {/* Discreet Version Test counter & Pro CTA */}
           <button
             type="button"
-            onClick={() => openUpgradeModal(state.userQuotesCreated >= FREE_QUOTE_LIMIT)}
+            onClick={() =>
+              openUpgradeModal(
+                state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+              )
+            }
             className="w-full text-start px-3 py-2.5 rounded-xl bg-white/8 hover:bg-white/12 transition-colors cursor-pointer space-y-1.5"
           >
             <div className="flex items-center justify-between text-[11px] font-semibold">
@@ -490,13 +585,22 @@ export default function App() {
               <span>{t.settings.title}</span>
             </button>
           </div>
-          <div className="pt-2 px-1">
-            <p className="text-xs font-semibold text-white truncate">
-              {state.profile.businessName}
-            </p>
-            <p className="text-[11px] text-slate-400 truncate">
-              {state.profile.specialty}
-            </p>
+          <div className="pt-2 px-1 flex items-center gap-2.5">
+            {state.profile.avatarDataUrl && (
+              <img
+                src={state.profile.avatarDataUrl}
+                alt={state.profile.businessName}
+                className="w-8 h-8 rounded-lg object-cover border border-white/20 shrink-0 bg-white"
+              />
+            )}
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">
+                {state.profile.businessName}
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">
+                {state.profile.specialty}
+              </p>
+            </div>
           </div>
         </div>
       </aside>
@@ -506,22 +610,34 @@ export default function App() {
         <OfflineBanner lang={state.language} />
 
         {/* Mobile Compact Top Bar (52px height) */}
-        <header className="no-print lg:hidden sticky top-0 z-30 h-13 bg-[#1E293B] text-white px-4 flex items-center justify-between gap-4">
+        <header className="no-print lg:hidden sticky top-0 z-30 h-13 bg-[#1E293B] text-white px-4 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setActiveTab('dashboard')}
-            className="flex items-center gap-2 text-base font-extrabold tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2 text-base font-extrabold tracking-tight whitespace-nowrap min-w-0 cursor-pointer"
           >
-            <span className="w-7 h-7 rounded-lg bg-[#F97316] flex items-center justify-center">
-              <HardHat className="w-4 h-4 text-white" />
-            </span>
-            <span>ChantierPro DZ</span>
+            {state.profile.avatarDataUrl ? (
+              <img
+                src={state.profile.avatarDataUrl}
+                alt={state.profile.businessName}
+                className="w-7 h-7 rounded-lg object-cover border border-[#F97316] shrink-0 bg-white"
+              />
+            ) : (
+              <span className="w-7 h-7 rounded-lg bg-[#F97316] flex items-center justify-center shrink-0">
+                <HardHat className="w-4 h-4 text-white" />
+              </span>
+            )}
+            <span className="truncate">ChantierPro DZ</span>
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={() => openUpgradeModal(state.userQuotesCreated >= FREE_QUOTE_LIMIT)}
+              onClick={() =>
+                openUpgradeModal(
+                  state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+                )
+              }
               className="min-h-[36px] px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[11px] font-bold tabular-nums transition-colors cursor-pointer whitespace-nowrap shrink-0"
               aria-label={t.trial.upgradeCta}
             >
@@ -569,8 +685,11 @@ export default function App() {
                 setActiveTab('payments');
               }}
               onOpenGuide={() => setGuideOpen(true)}
+              onOpenPortfolio={() => handleOpenPortfolio('gallery')}
               onOpenUpgrade={() =>
-                openUpgradeModal(state.userQuotesCreated >= FREE_QUOTE_LIMIT)
+                openUpgradeModal(
+                  state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+                )
               }
             />
           )}
@@ -606,7 +725,8 @@ export default function App() {
               onAddFavoriteLine={handleAddFavoriteLine}
               onToggleCatalogFavorite={handleToggleCatalogFavorite}
               onDeleteCustomCatalogItem={handleDeleteCustomCatalogItem}
-              onQuotaExceeded={() => openUpgradeModal(true)}
+              onToggleAvatarOnPdf={handleToggleAvatarOnPdf}
+              onQuotaExceeded={() => openUpgradeModal('quotes')}
               onNotify={notify}
             />
           )}
@@ -619,6 +739,7 @@ export default function App() {
               onCreateSiteFromQuote={createOrOpenSiteForQuote}
               onUpdateSite={handleUpdateSite}
               onDeleteSite={handleDeleteSite}
+              onAddSiteToPortfolio={handleAddSiteToPortfolio}
               onNotify={notify}
             />
           )}
@@ -677,11 +798,32 @@ export default function App() {
           onResetDemo={handleResetDemo}
           onResetTrial={handleResetTrial}
           onOpenGuide={() => setGuideOpen(true)}
+          onOpenPortfolio={() => handleOpenPortfolio('gallery')}
           onOpenUpgrade={() =>
-            openUpgradeModal(state.userQuotesCreated >= FREE_QUOTE_LIMIT)
+            openUpgradeModal(
+              state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+            )
           }
           onNotify={notify}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {/* Portfolio & Carte Pro Modal */}
+      {portfolioOpen && (
+        <PortfolioModal
+          state={state}
+          initialTab={portfolioTab}
+          prefillFromSite={portfolioPrefill}
+          onAddPortfolioItem={handleAddPortfolioItem}
+          onDeletePortfolioItem={handleDeletePortfolioItem}
+          onQuotaExceeded={() => openUpgradeModal('portfolio')}
+          onChangeWhatsappLang={handleChangeWhatsappLang}
+          onNotify={notify}
+          onClose={() => {
+            setPortfolioOpen(false);
+            setPortfolioPrefill(null);
+          }}
         />
       )}
 
@@ -700,7 +842,8 @@ export default function App() {
           lang={state.language}
           profile={state.profile}
           usedQuotes={state.userQuotesCreated}
-          limitReached={upgradeLimitReached}
+          usedPortfolio={userPortfolioCount}
+          reason={upgradeReason}
           onClose={() => setUpgradeOpen(false)}
         />
       )}

@@ -10,6 +10,7 @@ import {
   CheckSquare,
   Square,
   ShoppingCart,
+  Images,
 } from 'lucide-react';
 import type {
   AppState,
@@ -38,6 +39,7 @@ interface SitesViewProps {
   onCreateSiteFromQuote: (quoteId: string) => void;
   onUpdateSite: (site: Site) => void;
   onDeleteSite: (siteId: string) => void;
+  onAddSiteToPortfolio: (site: Site, preferredPhotoUrl?: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -51,6 +53,7 @@ export const SitesView: React.FC<SitesViewProps> = ({
   onCreateSiteFromQuote,
   onUpdateSite,
   onDeleteSite,
+  onAddSiteToPortfolio,
   onNotify,
 }) => {
   const t = getTranslations(state.language);
@@ -387,6 +390,17 @@ export const SitesView: React.FC<SitesViewProps> = ({
                   );
                 })}
               </div>
+
+              {selectedSite.status === 'done' && (
+                <button
+                  type="button"
+                  onClick={() => onAddSiteToPortfolio(selectedSite)}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-200 text-[#C2410C] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Images className="w-4 h-4 shrink-0" />
+                  <span>{t.portfolio.addFromSite}</span>
+                </button>
+              )}
 
               {/* Financial Margin Strip (unboxed hairline separation) */}
               <div className="grid grid-cols-3 gap-3 py-4 border-y border-slate-100">
@@ -741,16 +755,30 @@ export const SitesView: React.FC<SitesViewProps> = ({
                           onClick={() => setLightboxUrl(photo.dataUrl)}
                           className="w-full h-full object-cover cursor-pointer"
                         />
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-2.5 py-1.5 flex items-center justify-between text-[11px] text-white font-medium">
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-2.5 py-1.5 flex items-center justify-between gap-1 text-[11px] text-white font-medium">
                           <span>{t.sites.stages[photo.stage]}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemovePhoto(photo.id)}
-                            className="p-1 rounded hover:bg-red-600/80 cursor-pointer"
-                            aria-label={t.common.delete}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            {selectedSite.status === 'done' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAddSiteToPortfolio(selectedSite, photo.dataUrl)
+                                }
+                                className="px-1.5 py-1 rounded bg-[#F97316]/90 hover:bg-[#EA580C] text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                                title={t.portfolio.addFromSite}
+                              >
+                                {t.portfolio.button}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePhoto(photo.id)}
+                              className="p-1 rounded hover:bg-red-600/80 cursor-pointer"
+                              aria-label={t.common.delete}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}

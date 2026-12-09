@@ -12,6 +12,7 @@ interface QuotePrintModalProps {
   client: Client | undefined;
   profile: ArtisanProfile;
   lang: Language;
+  onToggleAvatarOnPdf?: (show: boolean) => void;
   onClose: () => void;
 }
 
@@ -29,6 +30,7 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
   client,
   profile,
   lang,
+  onToggleAvatarOnPdf,
   onClose,
 }) => {
   const t = getTranslations(lang);
@@ -36,6 +38,9 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [printHint, setPrintHint] = useState(false);
   const [pdfError, setPdfError] = useState(false);
+  const [showLogoLocal, setShowLogoLocal] = useState(profile.showAvatarOnPdf !== false);
+
+  const showLogo = Boolean(profile.avatarDataUrl) && showLogoLocal;
 
   const { totalHT, tvaAmount, totalTTC } = calcQuoteTotals(quote);
   const isInvoice = Boolean(quote.invoiceNumber);
@@ -203,6 +208,22 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
           </div>
         </div>
 
+        {profile.avatarDataUrl && (
+          <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={showLogoLocal}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setShowLogoLocal(next);
+                onToggleAvatarOnPdf?.(next);
+              }}
+              className="w-4 h-4 accent-[#F97316] rounded cursor-pointer"
+            />
+            <span>{t.settings.showAvatarOnPdf}</span>
+          </label>
+        )}
+
         {printHint && (
           <div className="flex items-start justify-between gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs text-slate-100 leading-relaxed">
             <div className="flex items-start gap-2">
@@ -237,25 +258,34 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
         <div className="space-y-8">
           {/* Header: Artisan info + Doc number */}
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b-2 border-[#1E293B]">
-            <div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-[#1E293B]">
-                {profile.businessName}
-              </h1>
-              <p className="text-sm font-semibold text-[#F97316] mt-0.5">
-                {profile.specialty}
-              </p>
-              <div className="mt-3 space-y-0.5 text-xs text-slate-600">
-                {profile.address && <p>{profile.address}</p>}
-                <p className="tabular-nums" dir="ltr">
-                  {profile.phone}
+            <div className="flex items-start gap-4">
+              {showLogo && (
+                <img
+                  src={profile.avatarDataUrl}
+                  alt={profile.businessName}
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover border border-slate-200 shrink-0"
+                />
+              )}
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-[#1E293B]">
+                  {profile.businessName}
+                </h1>
+                <p className="text-sm font-semibold text-[#F97316] mt-0.5">
+                  {profile.specialty}
                 </p>
-                {(profile.nif || profile.nis) && (
-                  <p className="pt-1 text-slate-500 tabular-nums">
-                    {profile.nif && <span>NIF : {profile.nif}</span>}
-                    {profile.nif && profile.nis && <span className="mx-2">·</span>}
-                    {profile.nis && <span>NIS : {profile.nis}</span>}
+                <div className="mt-3 space-y-0.5 text-xs text-slate-600">
+                  {profile.address && <p>{profile.address}</p>}
+                  <p className="tabular-nums" dir="ltr">
+                    {profile.phone}
                   </p>
-                )}
+                  {(profile.nif || profile.nis) && (
+                    <p className="pt-1 text-slate-500 tabular-nums">
+                      {profile.nif && <span>NIF : {profile.nif}</span>}
+                      {profile.nif && profile.nis && <span className="mx-2">·</span>}
+                      {profile.nis && <span>NIS : {profile.nis}</span>}
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
 
