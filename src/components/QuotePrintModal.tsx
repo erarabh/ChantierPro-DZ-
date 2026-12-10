@@ -5,7 +5,8 @@ import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import type { ArtisanProfile, Client, Language, Quote } from '../types';
 import { getTranslations } from '../i18n';
-import { calcQuoteTotals, formatDate, formatDZD } from '../utils/format';
+import { calcQuoteTotals, formatDate, formatDZD, getProfilePhoto } from '../utils/format';
+import { ArtisanAvatar } from './ArtisanAvatar';
 
 interface QuotePrintModalProps {
   quote: Quote;
@@ -40,7 +41,8 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
   const [pdfError, setPdfError] = useState(false);
   const [showLogoLocal, setShowLogoLocal] = useState(profile.showAvatarOnPdf !== false);
 
-  const showLogo = Boolean(profile.avatarDataUrl) && showLogoLocal;
+  const profilePhoto = getProfilePhoto(profile);
+  const showLogo = Boolean(profilePhoto) && showLogoLocal;
 
   const { totalHT, tvaAmount, totalTTC } = calcQuoteTotals(quote);
   const isInvoice = Boolean(quote.invoiceNumber);
@@ -208,7 +210,7 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
           </div>
         </div>
 
-        {profile.avatarDataUrl && (
+        {profilePhoto && (
           <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -220,7 +222,7 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
               }}
               className="w-4 h-4 accent-[#F97316] rounded cursor-pointer"
             />
-            <span>{t.settings.showAvatarOnPdf}</span>
+            <span>{t.quotes.includePhotoOnPdf}</span>
           </label>
         )}
 
@@ -260,10 +262,12 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b-2 border-[#1E293B]">
             <div className="flex items-start gap-4">
               {showLogo && (
-                <img
-                  src={profile.avatarDataUrl}
-                  alt={profile.businessName}
-                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover border border-slate-200 shrink-0"
+                <ArtisanAvatar
+                  photo={profilePhoto}
+                  name={profile.businessName}
+                  sizeClass="w-14 h-14 sm:w-16 sm:h-16"
+                  textClass="text-lg"
+                  className="border border-slate-200"
                 />
               )}
               <div>

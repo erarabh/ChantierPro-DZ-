@@ -1,31 +1,46 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   Crown,
   Download,
   HelpCircle,
   Images,
   Loader2,
+  LogOut,
   RotateCcw,
   Trash2,
   Upload,
+  User,
   X,
 } from 'lucide-react';
 import type { AppState, ArtisanProfile } from '../types';
 import { getTranslations } from '../i18n';
 import { FREE_QUOTE_LIMIT } from '../data/seed';
-import { compressSquareAvatarToDataUrl, formatTodayISO } from '../utils/format';
+import {
+  getCurrentAccountUser,
+  isSubscriptionActivePro,
+} from '../services/saas';
+import {
+  compressSquareAvatarToDataUrl,
+  formatTodayISO,
+  getProfilePhoto,
+} from '../utils/format';
+import { ArtisanAvatar } from './ArtisanAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   state: AppState;
   onSaveProfile: (profile: ArtisanProfile) => void;
+  onUpdateProfilePatch: (patch: Partial<ArtisanProfile>) => void;
   onImportState: (next: AppState) => void;
   onResetDemo: () => void;
+  onResetAllBlank: () => void;
   onResetTrial: () => void;
   onOpenGuide: () => void;
   onOpenPortfolio: () => void;
   onOpenUpgrade: () => void;
+  onLogout: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
@@ -33,19 +48,30 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   state,
   onSaveProfile,
+  onUpdateProfilePatch,
   onImportState,
   onResetDemo,
+  onResetAllBlank,
   onResetTrial,
   onOpenGuide,
   onOpenPortfolio,
   onOpenUpgrade,
+  onLogout,
   onNotify,
   onClose,
 }) => {
   const t = getTranslations(state.language);
+  const currentUser = getCurrentAccountUser(state);
+  const isProActive = isSubscriptionActivePro(currentUser);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const businessNameInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmResetAllOpen, setConfirmResetAllOpen] = useState(false);
+  const [showWelcomeBanner, setShowWelcomeBanner] = useState(
+    () => Boolean(state.isBlankMode && !state.profile.businessName.trim())
+  );
 
   const [businessName, setBusinessName] = useState(state.profile.businessName);
   const [specialty, setSpecialty] = useState(state.profile.specialty);
@@ -55,8 +81,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [nis, setNis] = useState(state.profile.nis || '');
   const [ccpRip, setCcpRip] = useState(state.profile.ccpRip || '');
   const [accountHolder, setAccountHolder] = useState(state.profile.accountHolder || '');
-  const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(
-    state.profile.avatarDataUrl
+  const [photo, setPhoto] = useState<string | undefined>(() =>
+    getProfilePhoto(state.profile)
   );
   const [showAvatarOnPdf, setShowAvatarOnPdf] = useState(
     state.profile.showAvatarOnPdf !== false
@@ -72,7 +98,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAvatarLoading(true);
     try {
       const compressed = await compressSquareAvatarToDataUrl(file);
-      setAvatarDataUrl(compressed);
+      setPhoto(compressed);
+      setShowAvatarOnPdf(true);
+      onUpdateProfilePatch({
+        photo: compressed,
+        avatarDataUrl: compressed,
+        showAvatarOnPdf: true,
+      });
       onNotify(t.settings.avatarSuccess);
     } catch {
       onNotify(t.settings.avatarError);
@@ -80,6 +112,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAvatarLoading(false);
       if (avatarInputRef.current) avatarInputRef.current.value = '';
     }
+  };
+
+  const handleRemoveAvatar = () => {
+    setPhoto(undefined);
+    onUpdateProfilePatch({
+      photo: undefined,
+      avatarDataUrl: undefined,
+    });
+    onNotify(t.settings.avatarRemoved);
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -94,7 +135,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       nis: nis.trim() || undefined,
       ccpRip: ccpRip.trim() || undefined,
       accountHolder: accountHolder.trim() || undefined,
-      avatarDataUrl: avatarDataUrl || undefined,
+      photo: photo || undefined,
+      avatarDataUrl: photo || undefined,
       showAvatarOnPdf,
       defaultDepositPercent: Math.min(100, Math.max(0, Number(defaultDepositPercent) || 0)),
     });
@@ -117,6 +159,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onNotify(t.settings.exportSuccess);
   };
 
+  const handleConfirmResetAll = () => {
+    onResetAllBlank();
+    setBusinessName('');
+    setSpecialty('');
+    setPhone('');
+    setAddress('');
+    setNif('');
+    setNis('');
+    setCcpRip('');
+    setAccountHolder('');
+    setPhoto(undefined);
+    setShowAvatarOnPdf(true);
+    setDefaultDepositPercent(40);
+    setConfirmResetAllOpen(false);
+    setConfirmReset(false);
+    setShowWelcomeBanner(true);
+    window.setTimeout(() => {
+      scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      businessNameInputRef.current?.focus();
+    }, 60);
+  };
+
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -128,8 +192,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           onNotify(t.settings.importError);
           return;
         }
+        const importedProfile = (parsed.profile || {}) as Partial<ArtisanProfile>;
+        const importedPhoto =
+          importedProfile.photo || importedProfile.avatarDataUrl || undefined;
         onImportState({
-          profile: { ...state.profile, ...(parsed.profile || {}) },
+          isAuthenticated:
+            typeof parsed.isAuthenticated === 'boolean'
+              ? parsed.isAuthenticated
+              : state.isAuthenticated,
+          activeSpace:
+            parsed.activeSpace === 'super_admin' ||
+            parsed.activeSpace === 'particulier' ||
+            parsed.activeSpace === 'artisan'
+              ? parsed.activeSpace
+              : state.activeSpace,
+          userRole:
+            parsed.userRole === 'particulier' ? 'particulier' : state.userRole,
+          currentUserId:
+            typeof parsed.currentUserId === 'string' && parsed.currentUserId.trim()
+              ? parsed.currentUserId
+              : state.currentUserId,
+          saasUsers:
+            Array.isArray(parsed.saasUsers) && parsed.saasUsers.length > 0
+              ? parsed.saasUsers
+              : state.saasUsers,
+          profile: {
+            businessName: importedProfile.businessName ?? '',
+            specialty: importedProfile.specialty ?? '',
+            phone: importedProfile.phone ?? '',
+            address: importedProfile.address ?? '',
+            nif: importedProfile.nif || undefined,
+            nis: importedProfile.nis || undefined,
+            ccpRip: importedProfile.ccpRip || undefined,
+            accountHolder: importedProfile.accountHolder || undefined,
+            photo: importedPhoto,
+            avatarDataUrl: importedPhoto,
+            showAvatarOnPdf: importedProfile.showAvatarOnPdf !== false,
+            defaultDepositPercent:
+              typeof importedProfile.defaultDepositPercent === 'number'
+                ? importedProfile.defaultDepositPercent
+                : 40,
+          },
           clients: parsed.clients,
           quotes: parsed.quotes,
           sites: Array.isArray(parsed.sites)
@@ -152,6 +255,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             typeof parsed.userQuotesCreated === 'number' && parsed.userQuotesCreated >= 0
               ? Math.floor(parsed.userQuotesCreated)
               : state.userQuotesCreated,
+          isBlankMode: Boolean(parsed.isBlankMode),
           language: parsed.language === 'ar' ? 'ar' : 'fr',
           whatsappLang: parsed.whatsappLang === 'darija' ? 'darija' : 'fr',
         });
@@ -183,27 +287,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Scrollable body */}
-        <div className="p-5 overflow-y-auto space-y-6 flex-1">
+        <div ref={scrollBodyRef} className="p-5 overflow-y-auto space-y-6 flex-1">
+          {showWelcomeBanner && (
+            <div className="rounded-xl bg-orange-50 border border-orange-200 px-4 py-3 text-xs sm:text-sm font-medium text-[#9A3412] leading-relaxed">
+              {t.settings.newArtisanWelcome}
+            </div>
+          )}
+
+          {/* Active Account Summary & Clean Logout */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#1E293B] flex items-center gap-1.5">
+                <User className="w-4 h-4 text-[#F97316] shrink-0" />
+                <span className="truncate">@{currentUser.username}</span>
+              </p>
+              <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5 truncate" dir="ltr">
+                {currentUser.phone} · {currentUser.id}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onLogout();
+              }}
+              className="min-h-[40px] px-3 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[#1E293B] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+              <span>{t.auth.switchAccount}</span>
+            </button>
+          </div>
+
           {/* Artisan profile form */}
           <form id="settings-profile-form" onSubmit={handleSave} className="space-y-3.5">
             <h3 className="text-sm font-bold text-[#1E293B]">
               {t.settings.profileSection}
             </h3>
 
-            {/* Avatar / Logo Upload */}
+            {/* Avatar / Logo Upload (circular preview + initials fallback + immediate save) */}
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
               <div className="flex items-center gap-3.5">
-                <div className="w-16 h-16 rounded-2xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center shrink-0">
-                  {avatarDataUrl ? (
-                    <img
-                      src={avatarDataUrl}
-                      alt={businessName || 'Logo'}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Camera className="w-6 h-6 text-slate-400" />
-                  )}
-                </div>
+                <ArtisanAvatar
+                  photo={photo}
+                  name={
+                    businessName ||
+                    state.profile.businessName ||
+                    t.settings.newArtisanDisplayName
+                  }
+                  sizeClass="w-16 h-16"
+                  textClass="text-lg"
+                  className="border-2 border-white shadow-sm"
+                />
 
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div>
@@ -226,23 +360,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="button"
                       onClick={() => avatarInputRef.current?.click()}
                       disabled={avatarLoading}
-                      className="min-h-[36px] px-3 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      className="min-h-[38px] px-3.5 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       {avatarLoading ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       ) : (
                         <Camera className="w-3.5 h-3.5 shrink-0" />
                       )}
-                      <span>
-                        {avatarDataUrl ? t.settings.changeAvatar : t.settings.uploadAvatar}
-                      </span>
+                      <span>{t.settings.uploadAvatar}</span>
                     </button>
 
-                    {avatarDataUrl && (
+                    {photo && (
                       <button
                         type="button"
-                        onClick={() => setAvatarDataUrl(undefined)}
-                        className="min-h-[36px] px-2.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        onClick={handleRemoveAvatar}
+                        className="min-h-[38px] px-2.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
                         <span>{t.settings.removeAvatar}</span>
@@ -256,7 +388,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <input
                   type="checkbox"
                   checked={showAvatarOnPdf}
-                  onChange={(e) => setShowAvatarOnPdf(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setShowAvatarOnPdf(checked);
+                    onUpdateProfilePatch({ showAvatarOnPdf: checked });
+                  }}
                   className="w-4 h-4 accent-[#F97316] rounded cursor-pointer"
                 />
                 <span>{t.settings.showAvatarOnPdf}</span>
@@ -268,10 +404,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {t.settings.businessName} *
               </label>
               <input
+                ref={businessNameInputRef}
                 type="text"
                 required
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
+                placeholder="Ex : Mohamed Benali"
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#F97316]/30 focus:border-[#F97316]"
               />
             </div>
@@ -419,14 +557,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="w-full min-h-[46px] px-4 rounded-xl border border-red-200 hover:bg-red-50 text-red-600 text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full min-h-[46px] px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4 shrink-0" />
                 <span>{t.settings.resetDemo}</span>
               </button>
             ) : (
-              <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 space-y-2.5">
-                <p className="text-xs text-red-800 leading-relaxed">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <p className="text-xs text-slate-700 leading-relaxed">
                   {t.settings.resetConfirm}
                 </p>
                 <div className="flex gap-2">
@@ -445,26 +583,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setConfirmReset(false);
                       onClose();
                     }}
-                    className="flex-1 min-h-[40px] rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                    className="flex-1 min-h-[40px] rounded-lg bg-[#1E293B] hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                   >
                     {t.common.confirm}
                   </button>
                 </div>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setConfirmResetAllOpen(true)}
+              className="w-full min-h-[48px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span className="text-center leading-snug">{t.settings.resetAllButton}</span>
+            </button>
           </div>
 
           {/* Guide & Pro / Trial section */}
           <div className="pt-5 border-t border-slate-100 space-y-2.5">
             <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums">
               <span className="font-bold text-sm text-[#1E293B]">
-                {t.trial.badge}
+                {isProActive ? t.saas.statuses.active_pro : t.trial.badge}
               </span>
               <span>
-                {t.trial.counterLabel(
-                  Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT),
-                  FREE_QUOTE_LIMIT
-                )}
+                {isProActive
+                  ? currentUser.expiresAt
+                    ? t.saas.proActiveUntil(currentUser.expiresAt)
+                    : t.saas.proActiveLifetime
+                  : t.trial.counterLabel(
+                      Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT),
+                      FREE_QUOTE_LIMIT
+                    )}
               </span>
             </div>
 
@@ -507,6 +658,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                onClose();
+                onLogout();
+              }}
+              className="w-full min-h-[46px] px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#1E293B] text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4 text-[#F97316] shrink-0" />
+              <span>{t.auth.logout}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 onResetTrial();
                 onNotify(t.settings.resetTrialSuccess);
               }}
@@ -543,6 +706,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Mandatory confirmation modal for Mode Nouvel Artisan full wipe */}
+      {confirmResetAllOpen && (
+        <div className="fixed inset-0 z-[70] bg-slate-900/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-[#1E293B]">
+                  {t.settings.resetAllModalTitle}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1.5 leading-relaxed">
+                  {t.settings.resetAllModalWarning}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 space-y-2">
+              <p className="text-xs text-amber-900 leading-relaxed">
+                {t.settings.resetAllExportTip}
+              </p>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-white border border-amber-300 hover:bg-amber-100/60 text-[#1E293B] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.settings.exportJson}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmResetAllOpen(false)}
+                className="flex-1 min-h-[46px] rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmResetAll}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                {t.settings.resetAllConfirmCta}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

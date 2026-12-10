@@ -1,7 +1,7 @@
 export type Language = 'fr' | 'ar';
 export type WhatsAppLang = 'fr' | 'darija';
 
-export type TabId = 'dashboard' | 'clients' | 'quotes' | 'sites' | 'payments';
+export type TabId = 'dashboard' | 'portfolio' | 'clients' | 'quotes' | 'sites' | 'payments';
 
 export type QuoteUnit = 'm²' | 'ml' | 'u' | 'forfait';
 export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'invoiced';
@@ -128,12 +128,61 @@ export interface ArtisanProfile {
   nis?: string;
   ccpRip?: string;
   accountHolder?: string;
+  photo?: string;
   avatarDataUrl?: string;
   showAvatarOnPdf?: boolean;
   defaultDepositPercent: number;
 }
 
+export type UserRole = 'artisan' | 'particulier';
+export type AppSpace = 'artisan' | 'particulier' | 'super_admin';
+export type SubscriptionStatus =
+  | 'free_test'
+  | 'pending_verification'
+  | 'active_pro'
+  | 'expired';
+export type PlanDurationDays = 30 | 90 | 365 | 'unlimited';
+
+export interface AccountUser {
+  id: string; // e.g. USR-DZ-1001
+  username: string; // Identifiant de connexion (ex: karim, amine)
+  password: string; // Mot de passe MVP
+  role: UserRole;
+  name: string;
+  specialtyOrCity: string;
+  specialty?: string;
+  city?: string;
+  phone: string;
+  email?: string;
+  photo?: string;
+  status: SubscriptionStatus;
+  planDays?: PlanDurationDays;
+  ccpReference?: string;
+  proofSubmittedAt?: string;
+  activatedAt?: string;
+  expiresAt?: string; // undefined when unlimited
+  createdAt: string;
+  publishedItems?: PublicPortfolioItem[];
+}
+
+export interface DirectoryArtisan {
+  id: string;
+  businessName: string;
+  specialty: string;
+  category: CatalogCategory;
+  city: string;
+  phone: string;
+  photo?: string;
+  verified: boolean;
+  items: PublicPortfolioItem[];
+}
+
 export interface AppState {
+  isAuthenticated: boolean;
+  activeSpace: AppSpace;
+  userRole: UserRole;
+  currentUserId: string;
+  saasUsers: AccountUser[];
   profile: ArtisanProfile;
   clients: Client[];
   quotes: Quote[];
@@ -142,6 +191,33 @@ export interface AppState {
   catalog: CatalogItem[];
   portfolio: PortfolioItem[];
   userQuotesCreated: number;
+  isBlankMode?: boolean;
   language: Language;
   whatsappLang: WhatsAppLang;
 }
+
+export interface PublicPortfolioItem {
+  id: string;
+  title: string;
+  category: CatalogCategory;
+  description: string;
+  stage: PortfolioStage;
+  imageUrl?: string;
+  createdAt?: string;
+}
+
+export interface PublicPortfolioData {
+  id?: string;
+  source: 'cloud' | 'payload' | 'local';
+  verified: boolean;
+  artisan: {
+    businessName: string;
+    specialty: string;
+    phone: string;
+    address: string;
+    photo?: string;
+  };
+  items: PublicPortfolioItem[];
+}
+
+

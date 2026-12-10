@@ -26,6 +26,7 @@ import type {
 } from '../types';
 import { getTranslations } from '../i18n';
 import { FREE_QUOTE_LIMIT } from '../data/seed';
+import { isStateProActive } from '../services/saas';
 import {
   buildQuoteWhatsAppMessage,
   buildQuoteWhatsAppUrl,
@@ -112,7 +113,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   const [qcCity, setQcCity] = useState('');
 
   const openNewBuilder = (presetClientId?: string | null) => {
-    if (state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
+    if (!isStateProActive(state) && state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
       onQuotaExceeded();
       return;
     }

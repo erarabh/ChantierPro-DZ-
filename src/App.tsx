@@ -13,16 +13,22 @@ import {
   Settings,
   Languages,
   Crown,
+  Images,
+  LogOut,
 } from 'lucide-react';
 import type {
+  AccountUser,
   AppState,
   ArtisanProfile,
   CatalogCategory,
   CatalogItem,
   Client,
   Payment,
+  PlanDurationDays,
   PortfolioItem,
   PortfolioStage,
+  PublicPortfolioData,
+  PublicPortfolioItem,
   Quote,
   QuoteLine,
   QuoteStatus,
@@ -31,6 +37,7 @@ import type {
   WhatsAppLang,
 } from './types';
 import {
+  createBlankState,
   FREE_PORTFOLIO_LIMIT,
   FREE_QUOTE_LIMIT,
   loadAppState,
@@ -38,7 +45,22 @@ import {
   SEED_STATE,
 } from './data/seed';
 import { getTranslations } from './i18n';
-import { formatTodayISO, generateId, nextDocumentNumber } from './utils/format';
+import {
+  formatTodayISO,
+  generateId,
+  getProfilePhoto,
+  nextDocumentNumber,
+} from './utils/format';
+import {
+  loadPublicPortfolio,
+  parsePublicPortfolioRoute,
+} from './services/publicPortfolio';
+import {
+  addDaysToIsoDate,
+  getCurrentAccountUser,
+  isSubscriptionActivePro,
+} from './services/saas';
+import { ArtisanAvatar } from './components/ArtisanAvatar';
 import { DashboardView } from './components/DashboardView';
 import { ClientsView } from './components/ClientsView';
 import { QuotesView } from './components/QuotesView';
@@ -47,19 +69,82 @@ import { PaymentsView } from './components/PaymentsView';
 import { SettingsModal } from './components/SettingsModal';
 import { GuideModal } from './components/GuideModal';
 import { UpgradeModal, type UpgradeReason } from './components/UpgradeModal';
-import { PortfolioModal } from './components/PortfolioModal';
+import { MonPortfolioView } from './components/MonPortfolioView';
+import { PublicPortfolioView } from './components/PublicPortfolioView';
+import { ClientDirectoryView } from './components/ClientDirectoryView';
+import { SuperAdminView } from './components/SuperAdminView';
+import { AuthScreen } from './components/AuthScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { Toast } from './components/Toast';
 
+function mapPortfolioToPublic(items: PortfolioItem[]): PublicPortfolioItem[] {
+  return items.map((p) => ({
+    id: p.id,
+    title: p.title,
+    category: p.category,
+    description: p.description,
+    stage: p.stage,
+    imageUrl: p.imageUrl,
+    createdAt: p.createdAt,
+  }));
+}
+
+function syncArtisanToSaasUsers(
+  users: AccountUser[],
+  userId: string,
+  profile: ArtisanProfile,
+  portfolio: PortfolioItem[]
+): AccountUser[] {
+  const photo = getProfilePhoto(profile);
+  const specialty = profile.specialty.trim();
+  const city = profile.address.trim();
+  const businessName = profile.businessName.trim();
+  const phone = profile.phone.trim();
+  const publishedItems = mapPortfolioToPublic(portfolio);
+
+  return users.map((u) =>
+    u.id === userId && u.role === 'artisan'
+      ? {
+          ...u,
+          name: businessName || u.name,
+          phone: phone || u.phone,
+          specialty: specialty || u.specialty,
+          city: city || u.city,
+          specialtyOrCity:
+            [specialty || u.specialty, city || u.city]
+              .filter(Boolean)
+              .join(' · ') || u.specialtyOrCity,
+          photo: photo || u.photo,
+          publishedItems,
+        }
+      : u
+  );
+}
+
 export default function App() {
+  const [publicRoute, setPublicRoute] = useState(() =>
+    parsePublicPortfolioRoute({
+      search: window.location.search,
+      hash: window.location.hash,
+    })
+  );
+  const [publicData, setPublicData] = useState<PublicPortfolioData | null>(
+    null
+  );
+  const [publicLoading, setPublicLoading] = useState<boolean>(
+    () =>
+      parsePublicPortfolioRoute({
+        search: window.location.search,
+        hash: window.location.hash,
+      }).isPublicMode
+  );
+
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<UpgradeReason>('manual');
-  const [portfolioOpen, setPortfolioOpen] = useState(false);
-  const [portfolioTab, setPortfolioTab] = useState<'gallery' | 'pro_card'>('gallery');
   const [portfolioPrefill, setPortfolioPrefill] = useState<{
     siteId: string;
     title: string;
@@ -70,6 +155,8 @@ export default function App() {
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const currentUser = getCurrentAccountUser(state);
+  const isProActive = isSubscriptionActivePro(currentUser);
   const userPortfolioCount = state.portfolio.filter((p) => !p.isDemo).length;
 
   const openUpgradeModal = useCallback((reason: UpgradeReason) => {
@@ -86,16 +173,62 @@ export default function App() {
 
   const t = getTranslations(state.language);
 
-  // Persist to localStorage
+  // Listen to browser navigation changes for public portfolio route
   useEffect(() => {
-    saveAppState(state);
-  }, [state]);
+    const syncRoute = () => {
+      setPublicRoute(
+        parsePublicPortfolioRoute({
+          search: window.location.search,
+          hash: window.location.hash,
+        })
+      );
+    };
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
 
-  // Sync HTML lang & dir (RTL for Arabic)
+  // Load standalone public portfolio when in public route mode
   useEffect(() => {
+    if (!publicRoute.isPublicMode) {
+      setPublicLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPublicLoading(true);
+    loadPublicPortfolio(publicRoute.idOrPayload || 'local')
+      .then((res) => {
+        if (!cancelled) {
+          setPublicData(res);
+          setPublicLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPublicData(null);
+          setPublicLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicRoute]);
+
+  // Persist to localStorage (only when operating in artisan app mode)
+  useEffect(() => {
+    if (publicRoute.isPublicMode) return;
+    saveAppState(state);
+  }, [state, publicRoute.isPublicMode]);
+
+  // Sync HTML lang & dir (RTL for Arabic) in artisan app mode
+  useEffect(() => {
+    if (publicRoute.isPublicMode) return;
     document.documentElement.lang = state.language;
     document.documentElement.dir = state.language === 'ar' ? 'rtl' : 'ltr';
-  }, [state.language]);
+  }, [state.language, publicRoute.isPublicMode]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -148,7 +281,7 @@ export default function App() {
 
   // Quote handlers
   const handleSaveQuote = (quote: Quote, isNew: boolean) => {
-    if (isNew && state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
+    if (isNew && !isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
       openUpgradeModal('quotes');
       return;
     }
@@ -201,7 +334,7 @@ export default function App() {
   };
 
   const handleDuplicateQuote = (quoteId: string): Quote | null => {
-    if (state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
+    if (!isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
       openUpgradeModal('quotes');
       return null;
     }
@@ -374,49 +507,119 @@ export default function App() {
     notify(state.language === 'ar' ? 'تم حذف الدفعة.' : 'Versement supprimé.');
   };
 
-  // Settings & Portfolio handlers
+  // Settings & Portfolio handlers (auto-publish to Artisan directory entry)
   const handleSaveProfile = (profile: ArtisanProfile) => {
-    setState((prev) => ({ ...prev, profile }));
+    setState((prev) => {
+      const updatedUsers = syncArtisanToSaasUsers(
+        prev.saasUsers,
+        prev.currentUserId,
+        profile,
+        prev.portfolio
+      );
+      const next: AppState = {
+        ...prev,
+        profile,
+        saasUsers: updatedUsers,
+        isBlankMode: profile.businessName.trim() ? false : prev.isBlankMode,
+      };
+      saveAppState(next);
+      return next;
+    });
+  };
+
+  const handleUpdateProfilePatch = (patch: Partial<ArtisanProfile>) => {
+    setState((prev) => {
+      const nextProfile = { ...prev.profile, ...patch };
+      const updatedUsers = syncArtisanToSaasUsers(
+        prev.saasUsers,
+        prev.currentUserId,
+        nextProfile,
+        prev.portfolio
+      );
+      const next: AppState = {
+        ...prev,
+        profile: nextProfile,
+        saasUsers: updatedUsers,
+      };
+      saveAppState(next);
+      return next;
+    });
   };
 
   const handleToggleAvatarOnPdf = (showAvatarOnPdf: boolean) => {
-    setState((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, showAvatarOnPdf },
-    }));
+    handleUpdateProfilePatch({ showAvatarOnPdf });
   };
 
-  const handleOpenPortfolio = (tab: 'gallery' | 'pro_card' = 'gallery') => {
+  const handleOpenPortfolio = () => {
     setPortfolioPrefill(null);
-    setPortfolioTab(tab);
-    setPortfolioOpen(true);
+    setActiveTab('portfolio');
   };
 
   const handleAddPortfolioItem = (item: PortfolioItem): boolean => {
-    if (userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
+    if (!isProActive && userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
       openUpgradeModal('portfolio');
       return false;
     }
-    setState((prev) => ({
-      ...prev,
-      portfolio: [item, ...prev.portfolio],
-    }));
+    setState((prev) => {
+      const nextPortfolio = [item, ...prev.portfolio];
+      const updatedUsers = syncArtisanToSaasUsers(
+        prev.saasUsers,
+        prev.currentUserId,
+        prev.profile,
+        nextPortfolio
+      );
+      return {
+        ...prev,
+        portfolio: nextPortfolio,
+        saasUsers: updatedUsers,
+      };
+    });
     notify(
       item.sourceSiteId ? t.portfolio.addedFromSite : t.portfolio.addedSuccess
     );
     return true;
   };
 
+  const handleUpdatePortfolioItem = (updated: PortfolioItem) => {
+    setState((prev) => {
+      const nextPortfolio = prev.portfolio.map((p) =>
+        p.id === updated.id ? updated : p
+      );
+      const updatedUsers = syncArtisanToSaasUsers(
+        prev.saasUsers,
+        prev.currentUserId,
+        prev.profile,
+        nextPortfolio
+      );
+      return {
+        ...prev,
+        portfolio: nextPortfolio,
+        saasUsers: updatedUsers,
+      };
+    });
+    notify(t.portfolio.updatedSuccess);
+  };
+
   const handleDeletePortfolioItem = (itemId: string) => {
-    setState((prev) => ({
-      ...prev,
-      portfolio: prev.portfolio.filter((p) => p.id !== itemId),
-    }));
+    setState((prev) => {
+      const nextPortfolio = prev.portfolio.filter((p) => p.id !== itemId);
+      const updatedUsers = syncArtisanToSaasUsers(
+        prev.saasUsers,
+        prev.currentUserId,
+        prev.profile,
+        nextPortfolio
+      );
+      return {
+        ...prev,
+        portfolio: nextPortfolio,
+        saasUsers: updatedUsers,
+      };
+    });
     notify(t.portfolio.deletedSuccess);
   };
 
   const handleAddSiteToPortfolio = (site: Site, preferredPhotoUrl?: string) => {
-    if (userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
+    if (!isProActive && userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
       openUpgradeModal('portfolio');
       return;
     }
@@ -437,20 +640,292 @@ export default function App() {
       imageUrl: preferredPhotoUrl || chosenPhoto?.dataUrl,
       stage: chosenPhoto?.stage === 'before' ? 'before' : 'after',
     });
-    setPortfolioTab('gallery');
-    setPortfolioOpen(true);
+    setActiveTab('dashboard');
   };
 
   const handleResetDemo = () => {
-    setState({ ...SEED_STATE, language: state.language, userQuotesCreated: 0 });
+    const demo: AppState = {
+      ...SEED_STATE,
+      isAuthenticated: true,
+      activeSpace: 'artisan',
+      userRole: 'artisan',
+      language: state.language,
+      whatsappLang: state.whatsappLang,
+      userQuotesCreated: 0,
+      isBlankMode: false,
+    };
+    saveAppState(demo);
+    setState(demo);
+  };
+
+  const handleResetAllBlank = () => {
+    const blank = createBlankState(state.language, state.whatsappLang);
+    saveAppState(blank);
+    setState(blank);
+    setActiveTab('dashboard');
+    notify(t.settings.resetAllSuccess);
   };
 
   const handleResetTrial = () => {
     setState((prev) => ({ ...prev, userQuotesCreated: 0 }));
   };
 
+  // Authentication & 3-Space Navigation
+  const handleLoginSuperAdmin = () => {
+    setState((prev) => ({
+      ...prev,
+      isAuthenticated: true,
+      activeSpace: 'super_admin',
+    }));
+    setSettingsOpen(false);
+    setUpgradeOpen(false);
+    setGuideOpen(false);
+    notify(t.auth.welcomeBack('Rabeh'));
+  };
+
+  const handleLoginUser = (user: AccountUser) => {
+    setState((prev) => {
+      const nextSpace = user.role === 'particulier' ? 'particulier' : 'artisan';
+      const switchedArtisan =
+        user.role === 'artisan' && user.id !== prev.currentUserId;
+
+      if (!switchedArtisan) {
+        return {
+          ...prev,
+          isAuthenticated: true,
+          currentUserId: user.id,
+          userRole: user.role,
+          activeSpace: nextSpace,
+        };
+      }
+
+      const isSeedKarim = user.id === SEED_STATE.currentUserId;
+      const nextProfile: ArtisanProfile = isSeedKarim
+        ? {
+            ...SEED_STATE.profile,
+            businessName: user.name || SEED_STATE.profile.businessName,
+            specialty: user.specialty || SEED_STATE.profile.specialty,
+            phone: user.phone || SEED_STATE.profile.phone,
+            address: user.city || SEED_STATE.profile.address,
+            photo: user.photo ?? SEED_STATE.profile.photo,
+            avatarDataUrl: user.photo ?? SEED_STATE.profile.avatarDataUrl,
+          }
+        : {
+            businessName: user.name,
+            specialty: user.specialty || '',
+            phone: user.phone,
+            address: user.city || '',
+            photo: user.photo,
+            avatarDataUrl: user.photo,
+            showAvatarOnPdf: true,
+            defaultDepositPercent: 40,
+          };
+
+      const nextPortfolio: PortfolioItem[] =
+        user.publishedItems && user.publishedItems.length > 0
+          ? user.publishedItems.map((item) => ({
+              id: item.id,
+              title: item.title,
+              category: item.category,
+              description: item.description,
+              stage: item.stage,
+              imageUrl: item.imageUrl || '',
+              createdAt: item.createdAt || formatTodayISO(),
+              isDemo: isSeedKarim,
+            }))
+          : isSeedKarim
+          ? SEED_STATE.portfolio
+          : [];
+
+      return {
+        ...prev,
+        isAuthenticated: true,
+        currentUserId: user.id,
+        userRole: user.role,
+        activeSpace: nextSpace,
+        profile: nextProfile,
+        portfolio: nextPortfolio,
+        clients: isSeedKarim ? SEED_STATE.clients : [],
+        quotes: isSeedKarim ? SEED_STATE.quotes : [],
+        sites: isSeedKarim ? SEED_STATE.sites : [],
+        payments: isSeedKarim ? SEED_STATE.payments : [],
+        userQuotesCreated: isSeedKarim ? 0 : 0,
+        isBlankMode: false,
+      };
+    });
+    setActiveTab('dashboard');
+    setSettingsOpen(false);
+    setUpgradeOpen(false);
+    setGuideOpen(false);
+    notify(t.auth.welcomeBack(user.name || user.username));
+  };
+
+  const handleRegisterUser = (newUser: AccountUser) => {
+    setState((prev) => {
+      const nextSpace =
+        newUser.role === 'particulier' ? 'particulier' : 'artisan';
+      const enrichedUser: AccountUser =
+        newUser.role === 'artisan'
+          ? { ...newUser, publishedItems: [] }
+          : newUser;
+
+      const baseUpdate: AppState = {
+        ...prev,
+        isAuthenticated: true,
+        currentUserId: enrichedUser.id,
+        userRole: enrichedUser.role,
+        activeSpace: nextSpace,
+        saasUsers: [enrichedUser, ...prev.saasUsers],
+      };
+
+      if (enrichedUser.role !== 'artisan') {
+        return baseUpdate;
+      }
+
+      return {
+        ...baseUpdate,
+        profile: {
+          businessName: enrichedUser.name,
+          specialty: enrichedUser.specialty || '',
+          phone: enrichedUser.phone,
+          address: enrichedUser.city || '',
+          showAvatarOnPdf: true,
+          defaultDepositPercent: 40,
+        },
+        portfolio: [],
+        clients: [],
+        quotes: [],
+        sites: [],
+        payments: [],
+        userQuotesCreated: 0,
+        isBlankMode: false,
+      };
+    });
+    setActiveTab('dashboard');
+    setSettingsOpen(false);
+    setUpgradeOpen(false);
+    setGuideOpen(false);
+    notify(t.auth.accountCreated);
+  };
+
+  const handleLogout = () => {
+    setState((prev) => ({
+      ...prev,
+      isAuthenticated: false,
+    }));
+    setSettingsOpen(false);
+    setUpgradeOpen(false);
+    setGuideOpen(false);
+    notify(t.auth.loggedOutToast);
+  };
+
+  const handleSubmitPaymentProof = (payload: {
+    planDays: PlanDurationDays;
+    email?: string;
+    ccpReference?: string;
+  }) => {
+    const today = formatTodayISO();
+    setState((prev) => {
+      const exists = prev.saasUsers.some((u) => u.id === prev.currentUserId);
+      const updatedUsers = exists
+        ? prev.saasUsers.map((u) =>
+            u.id === prev.currentUserId
+              ? {
+                  ...u,
+                  status: 'pending_verification' as const,
+                  planDays: payload.planDays,
+                  email: payload.email || u.email,
+                  ccpReference: payload.ccpReference || u.ccpReference,
+                  proofSubmittedAt: today,
+                }
+              : u
+          )
+        : [
+            {
+              ...getCurrentAccountUser(prev),
+              status: 'pending_verification' as const,
+              planDays: payload.planDays,
+              email: payload.email,
+              ccpReference: payload.ccpReference,
+              proofSubmittedAt: today,
+            },
+            ...prev.saasUsers,
+          ];
+      return { ...prev, saasUsers: updatedUsers };
+    });
+  };
+
+  const handleAdminActivateUser = (
+    userId: string,
+    days: PlanDurationDays,
+    ccpReference?: string
+  ) => {
+    const today = formatTodayISO();
+    const expiresAt =
+      days === 'unlimited' ? undefined : addDaysToIsoDate(today, days);
+    setState((prev) => ({
+      ...prev,
+      saasUsers: prev.saasUsers.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              status: 'active_pro',
+              planDays: days,
+              ccpReference: ccpReference || u.ccpReference,
+              activatedAt: today,
+              expiresAt,
+            }
+          : u
+      ),
+    }));
+  };
+
+  const handleAdminSetPendingUser = (userId: string, ccpReference?: string) => {
+    const today = formatTodayISO();
+    setState((prev) => ({
+      ...prev,
+      saasUsers: prev.saasUsers.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              status: 'pending_verification',
+              ccpReference: ccpReference || u.ccpReference,
+              proofSubmittedAt: u.proofSubmittedAt || today,
+            }
+          : u
+      ),
+    }));
+  };
+
+  const handleAdminResetUserToTest = (userId: string) => {
+    setState((prev) => ({
+      ...prev,
+      saasUsers: prev.saasUsers.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              status: 'free_test',
+              activatedAt: undefined,
+              expiresAt: undefined,
+            }
+          : u
+      ),
+      userQuotesCreated:
+        userId === prev.currentUserId ? 0 : prev.userQuotesCreated,
+    }));
+  };
+
+  const handleAdminSuspendUser = (userId: string) => {
+    setState((prev) => ({
+      ...prev,
+      saasUsers: prev.saasUsers.map((u) =>
+        u.id === userId ? { ...u, status: 'expired' } : u
+      ),
+    }));
+  };
+
   const handleRequestNewQuote = (presetClientId: string | null = null) => {
-    if (state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
+    if (!isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT) {
       openUpgradeModal('quotes');
       return;
     }
@@ -462,14 +937,20 @@ export default function App() {
   const navItems: Array<{
     id: TabId;
     label: string;
+    sidebarLabel: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
-    { id: 'clients', label: t.nav.clients, icon: Users },
-    { id: 'quotes', label: t.nav.quotes, icon: FileText },
-    { id: 'sites', label: t.nav.sites, icon: HardHat },
-    { id: 'payments', label: t.nav.payments, icon: Wallet },
+    { id: 'dashboard', label: t.nav.dashboard, sidebarLabel: t.nav.dashboard, icon: LayoutDashboard },
+    { id: 'portfolio', label: t.nav.portfolio, sidebarLabel: t.nav.portfolio, icon: Images },
+    { id: 'clients', label: t.nav.clients, sidebarLabel: t.nav.clients, icon: Users },
+    { id: 'quotes', label: t.nav.quotes, sidebarLabel: t.nav.quotesLong, icon: FileText },
+    { id: 'sites', label: t.nav.sites, sidebarLabel: t.nav.sites, icon: HardHat },
+    { id: 'payments', label: t.nav.payments, sidebarLabel: t.nav.paymentsLong, icon: Wallet },
   ];
+
+  const consumePortfolioPrefill = useCallback(() => {
+    setPortfolioPrefill(null);
+  }, []);
 
   const consumeQuoteIntent = useCallback(() => {
     setQuoteNewIntent(false);
@@ -485,28 +966,98 @@ export default function App() {
     setRemindQuoteIntent(null);
   }, []);
 
+  const profilePhoto = getProfilePhoto(state.profile);
+  const displayArtisanName =
+    state.profile.businessName.trim() || t.settings.newArtisanDisplayName;
+  const displaySpecialty = state.profile.specialty.trim() || t.dashboard.subtitle;
+
+  // Standalone public client showcase mode (?view=portfolio / #/portfolio-public / ?p=...)
+  if (publicRoute.isPublicMode) {
+    return (
+      <PublicPortfolioView
+        data={publicData}
+        isLoading={publicLoading}
+        initialLanguage="fr"
+      />
+    );
+  }
+
+  // Unauthenticated gate: Login / Register (Artisan, Client, or exact Super Admin)
+  if (!state.isAuthenticated) {
+    return (
+      <>
+        <OfflineBanner lang={state.language} />
+        <AuthScreen
+          lang={state.language}
+          users={state.saasUsers}
+          onToggleLanguage={toggleLanguage}
+          onLoginSuperAdmin={handleLoginSuperAdmin}
+          onLoginUser={handleLoginUser}
+          onRegisterUser={handleRegisterUser}
+        />
+        <Toast message={toast} />
+      </>
+    );
+  }
+
+  // Dedicated Space 1: Super Admin Dashboard
+  if (state.activeSpace === 'super_admin') {
+    return (
+      <>
+        <OfflineBanner lang={state.language} />
+        <SuperAdminView
+          lang={state.language}
+          users={state.saasUsers}
+          currentUserId={state.currentUserId}
+          onToggleLanguage={toggleLanguage}
+          onActivateUser={handleAdminActivateUser}
+          onSetPendingUser={handleAdminSetPendingUser}
+          onResetUserToTest={handleAdminResetUserToTest}
+          onSuspendUser={handleAdminSuspendUser}
+          onLogout={handleLogout}
+          onNotify={notify}
+        />
+        <Toast message={toast} />
+      </>
+    );
+  }
+
+  // Dedicated Space 2: Client / Particulier 3-tab Workspace
+  if (state.activeSpace === 'particulier') {
+    return (
+      <>
+        <OfflineBanner lang={state.language} />
+        <ClientDirectoryView
+          state={state}
+          onToggleLanguage={toggleLanguage}
+          onLogout={handleLogout}
+          onNotify={notify}
+        />
+        <Toast message={toast} />
+      </>
+    );
+  }
+
+  // Dedicated Space 3: Artisan SaaS Workspace
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B] flex flex-col lg:flex-row">
       {/* Desktop Sidebar Rail */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:start-0 bg-[#1E293B] text-white z-30">
         <div className="px-6 py-5 border-b border-white/10 flex items-center gap-3">
-          {state.profile.avatarDataUrl ? (
-            <img
-              src={state.profile.avatarDataUrl}
-              alt={state.profile.businessName}
-              className="w-9 h-9 rounded-xl object-cover border border-[#F97316] shrink-0 bg-white"
-            />
-          ) : (
-            <div className="w-9 h-9 rounded-xl bg-[#F97316] flex items-center justify-center shrink-0">
-              <HardHat className="w-5 h-5 text-white" />
-            </div>
-          )}
-          <span className="text-lg font-extrabold tracking-tight whitespace-nowrap truncate">
-            ChantierPro DZ
-          </span>
+          <div className="w-9 h-9 rounded-xl bg-[#F97316] flex items-center justify-center shrink-0">
+            <HardHat className="w-5 h-5 text-white" />
+          </div>
+          <div className="min-w-0">
+            <span className="block text-base font-extrabold tracking-tight whitespace-nowrap truncate leading-tight">
+              ChantierPro DZ
+            </span>
+            <span className="block text-[11px] text-slate-300 truncate leading-tight">
+              {t.saas.roleArtisan} · @{currentUser.username}
+            </span>
+          </div>
         </div>
 
-        <nav className="flex-1 px-3 py-5 space-y-1">
+        <nav className="flex-1 px-3 py-4 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -522,48 +1073,66 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-5 h-5 shrink-0" />
-                <span>{item.label}</span>
+                <span>{item.sidebarLabel}</span>
               </button>
             );
           })}
         </nav>
 
         <div className="p-4 border-t border-white/10 space-y-2.5">
-          {/* Discreet Version Test counter & Pro CTA */}
+          {/* SaaS Subscription / Version Test Card */}
           <button
             type="button"
             onClick={() =>
               openUpgradeModal(
-                state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+                !isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT
+                  ? 'quotes'
+                  : 'manual'
               )
             }
             className="w-full text-start px-3 py-2.5 rounded-xl bg-white/8 hover:bg-white/12 transition-colors cursor-pointer space-y-1.5"
           >
             <div className="flex items-center justify-between text-[11px] font-semibold">
-              <span className="text-amber-300 flex items-center gap-1">
+              <span
+                className={`flex items-center gap-1 ${
+                  isProActive ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
                 <Crown className="w-3.5 h-3.5 shrink-0" />
-                {t.trial.badge}
+                {isProActive
+                  ? t.saas.statuses.active_pro
+                  : currentUser.status === 'pending_verification'
+                  ? t.saas.statuses.pending_verification
+                  : t.trial.badge}
               </span>
               <span className="text-slate-300 tabular-nums">
-                {Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT)} / {FREE_QUOTE_LIMIT}
+                {isProActive
+                  ? '∞'
+                  : `${Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT)} / ${FREE_QUOTE_LIMIT}`}
               </span>
             </div>
-            <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden">
-              <div
-                className={`h-full rounded-full ${
-                  state.userQuotesCreated >= FREE_QUOTE_LIMIT
-                    ? 'bg-red-400'
-                    : 'bg-[#F97316]'
-                }`}
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.round((state.userQuotesCreated / FREE_QUOTE_LIMIT) * 100)
-                  )}%`,
-                }}
-              />
-            </div>
-            <p className="text-[11px] text-slate-300">{t.trial.upgradeCta}</p>
+            {!isProActive && (
+              <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    state.userQuotesCreated >= FREE_QUOTE_LIMIT
+                      ? 'bg-red-400'
+                      : 'bg-[#F97316]'
+                  }`}
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round((state.userQuotesCreated / FREE_QUOTE_LIMIT) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            )}
+            <p className="text-[11px] text-slate-300 truncate">
+              {isProActive
+                ? currentUser.expiresAt || t.saas.proActiveLifetime
+                : t.trial.upgradeCta}
+            </p>
           </button>
 
           <PWAInstallButton lang={state.language} variant="sidebar" />
@@ -585,23 +1154,35 @@ export default function App() {
               <span>{t.settings.title}</span>
             </button>
           </div>
-          <div className="pt-2 px-1 flex items-center gap-2.5">
-            {state.profile.avatarDataUrl && (
-              <img
-                src={state.profile.avatarDataUrl}
-                alt={state.profile.businessName}
-                className="w-8 h-8 rounded-lg object-cover border border-white/20 shrink-0 bg-white"
-              />
-            )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full min-h-[40px] px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+            <span>{t.auth.logout}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="w-full text-start pt-2 px-1 flex items-center gap-2.5 hover:opacity-90 cursor-pointer"
+          >
+            <ArtisanAvatar
+              photo={profilePhoto}
+              name={displayArtisanName}
+              sizeClass="w-9 h-9"
+              textClass="text-xs"
+              className="border border-white/25"
+            />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-white truncate">
-                {state.profile.businessName}
+                {displayArtisanName}
               </p>
               <p className="text-[11px] text-slate-400 truncate">
-                {state.profile.specialty}
+                {displaySpecialty}
               </p>
             </div>
-          </div>
+          </button>
         </div>
       </aside>
 
@@ -609,25 +1190,111 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 lg:ps-64">
         <OfflineBanner lang={state.language} />
 
-        {/* Mobile Compact Top Bar (52px height) */}
-        <header className="no-print lg:hidden sticky top-0 z-30 h-13 bg-[#1E293B] text-white px-4 flex items-center justify-between gap-3">
+        {/* Desktop Main Header Bar */}
+        <header className="no-print hidden lg:flex sticky top-0 z-20 h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-8 items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex items-center gap-3 min-w-0 text-start hover:opacity-90 cursor-pointer"
+              title={t.settings.title}
+            >
+              <ArtisanAvatar
+                photo={profilePhoto}
+                name={displayArtisanName}
+                sizeClass="w-10 h-10"
+                textClass="text-sm"
+                className="border border-slate-200"
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#1E293B] truncate leading-tight">
+                  {displayArtisanName}
+                </p>
+                <p className="text-xs text-slate-500 truncate leading-tight">
+                  {displaySpecialty}
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                openUpgradeModal(
+                  !isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT
+                    ? 'quotes'
+                    : 'manual'
+                )
+              }
+              className={`ms-2 min-h-[34px] px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 tabular-nums transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isProActive
+                  ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                  : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-900'
+              }`}
+            >
+              <Crown
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  isProActive ? 'text-emerald-600' : 'text-[#F97316]'
+                }`}
+              />
+              {isProActive ? (
+                <span>{t.saas.statuses.active_pro}</span>
+              ) : currentUser.status === 'pending_verification' ? (
+                <span>{t.saas.statuses.pending_verification}</span>
+              ) : (
+                <>
+                  <span>{t.trial.badge}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT)} /{' '}
+                    {FREE_QUOTE_LIMIT}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-[#1E293B] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Settings className="w-3.5 h-3.5 shrink-0" />
+              <span>{t.settings.title}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="min-h-[38px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+              <span>{t.auth.logout}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Compact Top Bar */}
+        <header className="no-print lg:hidden sticky top-0 z-30 h-14 bg-[#1E293B] text-white px-3.5 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('dashboard')}
-            className="flex items-center gap-2 text-base font-extrabold tracking-tight whitespace-nowrap min-w-0 cursor-pointer"
+            className="flex items-center gap-2 min-w-0 cursor-pointer text-start"
           >
-            {state.profile.avatarDataUrl ? (
-              <img
-                src={state.profile.avatarDataUrl}
-                alt={state.profile.businessName}
-                className="w-7 h-7 rounded-lg object-cover border border-[#F97316] shrink-0 bg-white"
-              />
-            ) : (
-              <span className="w-7 h-7 rounded-lg bg-[#F97316] flex items-center justify-center shrink-0">
-                <HardHat className="w-4 h-4 text-white" />
-              </span>
-            )}
-            <span className="truncate">ChantierPro DZ</span>
+            <ArtisanAvatar
+              photo={profilePhoto}
+              name={displayArtisanName}
+              sizeClass="w-9 h-9"
+              textClass="text-xs"
+              className="border border-[#F97316]"
+            />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-extrabold tracking-tight truncate leading-tight">
+                {displayArtisanName}
+              </p>
+              <p className="text-[10px] text-slate-300 truncate leading-tight">
+                ChantierPro DZ
+              </p>
+            </div>
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -635,21 +1302,31 @@ export default function App() {
               type="button"
               onClick={() =>
                 openUpgradeModal(
-                  state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+                  !isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT
+                    ? 'quotes'
+                    : 'manual'
                 )
               }
-              className="min-h-[36px] px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[11px] font-bold tabular-nums transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className={`min-h-[36px] px-2 rounded-lg text-[11px] font-bold tabular-nums transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isProActive
+                  ? 'bg-emerald-500/25 text-emerald-200'
+                  : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200'
+              }`}
               aria-label={t.trial.upgradeCta}
             >
-              {t.trial.shortCounter(
-                Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT),
-                FREE_QUOTE_LIMIT
-              )}
+              {isProActive
+                ? 'Pro'
+                : currentUser.status === 'pending_verification'
+                ? '⏳'
+                : t.trial.shortCounter(
+                    Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT),
+                    FREE_QUOTE_LIMIT
+                  )}
             </button>
             <button
               type="button"
               onClick={toggleLanguage}
-              className="min-h-[40px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[38px] px-2 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
               aria-label="Changer de langue"
             >
               {state.language === 'fr' ? 'عربي' : 'FR'}
@@ -657,10 +1334,19 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="min-h-[44px] min-w-[44px] rounded-lg hover:bg-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="min-h-[42px] min-w-[42px] rounded-lg hover:bg-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
               aria-label={t.settings.title}
             >
               <Settings className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="min-h-[42px] min-w-[42px] rounded-lg hover:bg-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+              aria-label={t.auth.logout}
+              title={t.auth.logout}
+            >
+              <LogOut className="w-5 h-5 text-[#F97316]" />
             </button>
           </div>
         </header>
@@ -670,6 +1356,13 @@ export default function App() {
           {activeTab === 'dashboard' && (
             <DashboardView
               state={state}
+              prefillFromSite={portfolioPrefill}
+              onConsumePrefill={consumePortfolioPrefill}
+              onAddPortfolioItem={handleAddPortfolioItem}
+              onUpdatePortfolioItem={handleUpdatePortfolioItem}
+              onDeletePortfolioItem={handleDeletePortfolioItem}
+              onQuotaExceeded={() => openUpgradeModal('portfolio')}
+              onNotify={notify}
               onNewQuote={() => handleRequestNewQuote(null)}
               onNavigate={setActiveTab}
               onOpenSite={(siteId) => {
@@ -685,14 +1378,18 @@ export default function App() {
                 setActiveTab('payments');
               }}
               onOpenGuide={() => setGuideOpen(true)}
-              onOpenPortfolio={() => handleOpenPortfolio('gallery')}
               onOpenUpgrade={() =>
                 openUpgradeModal(
-                  state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+                  !isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT
+                    ? 'quotes'
+                    : 'manual'
                 )
               }
+              onOpenSettings={() => setSettingsOpen(true)}
             />
           )}
+
+          {activeTab === 'portfolio' && <MonPortfolioView state={state} />}
 
           {activeTab === 'clients' && (
             <ClientsView
@@ -758,12 +1455,12 @@ export default function App() {
           )}
         </main>
 
-        {/* Mobile Fixed 5-Tab Bottom Navigation */}
+        {/* Mobile Fixed 6-Tab Bottom Navigation */}
         <nav
           aria-label="Navigation principale"
           className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
         >
-          <div className="grid grid-cols-5 h-16 items-center">
+          <div className="grid grid-cols-6 h-16 items-center">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -772,14 +1469,14 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                  className={`min-h-[48px] px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                     active ? 'text-[#F97316]' : 'text-slate-500 hover:text-[#1E293B]'
                   }`}
                 >
                   <Icon
-                    className={`w-5 h-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`}
+                    className={`w-[19px] h-[19px] ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`}
                   />
-                  <span className="text-[10px] font-semibold tracking-tight leading-none whitespace-nowrap">
+                  <span className="text-[9.5px] sm:text-[10px] font-semibold tracking-tight leading-[1.1] text-center max-w-full truncate">
                     {item.label}
                   </span>
                 </button>
@@ -794,36 +1491,26 @@ export default function App() {
         <SettingsModal
           state={state}
           onSaveProfile={handleSaveProfile}
-          onImportState={(next) => setState(next)}
+          onUpdateProfilePatch={handleUpdateProfilePatch}
+          onImportState={(next) => {
+            saveAppState(next);
+            setState(next);
+          }}
           onResetDemo={handleResetDemo}
+          onResetAllBlank={handleResetAllBlank}
           onResetTrial={handleResetTrial}
           onOpenGuide={() => setGuideOpen(true)}
-          onOpenPortfolio={() => handleOpenPortfolio('gallery')}
+          onOpenPortfolio={() => handleOpenPortfolio()}
           onOpenUpgrade={() =>
             openUpgradeModal(
-              state.userQuotesCreated >= FREE_QUOTE_LIMIT ? 'quotes' : 'manual'
+              !isProActive && state.userQuotesCreated >= FREE_QUOTE_LIMIT
+                ? 'quotes'
+                : 'manual'
             )
           }
+          onLogout={handleLogout}
           onNotify={notify}
           onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
-      {/* Portfolio & Carte Pro Modal */}
-      {portfolioOpen && (
-        <PortfolioModal
-          state={state}
-          initialTab={portfolioTab}
-          prefillFromSite={portfolioPrefill}
-          onAddPortfolioItem={handleAddPortfolioItem}
-          onDeletePortfolioItem={handleDeletePortfolioItem}
-          onQuotaExceeded={() => openUpgradeModal('portfolio')}
-          onChangeWhatsappLang={handleChangeWhatsappLang}
-          onNotify={notify}
-          onClose={() => {
-            setPortfolioOpen(false);
-            setPortfolioPrefill(null);
-          }}
         />
       )}
 
@@ -836,14 +1523,17 @@ export default function App() {
         />
       )}
 
-      {/* Freemium / Pro Upgrade Modal */}
+      {/* Freemium / Pro Upgrade Modal (CCP / BaridiMob proof flow) */}
       {upgradeOpen && (
         <UpgradeModal
           lang={state.language}
           profile={state.profile}
+          currentUser={currentUser}
           usedQuotes={state.userQuotesCreated}
           usedPortfolio={userPortfolioCount}
           reason={upgradeReason}
+          onSubmitPaymentProof={handleSubmitPaymentProof}
+          onNotify={notify}
           onClose={() => setUpgradeOpen(false)}
         />
       )}

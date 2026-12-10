@@ -9,11 +9,22 @@ import {
   FileText,
   HelpCircle,
   Crown,
-  Images,
 } from 'lucide-react';
-import type { AppState, Quote, Site, TabId } from '../types';
+import type {
+  AppState,
+  CatalogCategory,
+  PortfolioItem,
+  PortfolioStage,
+  Quote,
+  Site,
+  TabId,
+} from '../types';
 import { getTranslations } from '../i18n';
 import { FREE_QUOTE_LIMIT } from '../data/seed';
+import {
+  getCurrentAccountUser,
+  isSubscriptionActivePro,
+} from '../services/saas';
 import {
   buildQuoteFollowUpWhatsAppUrl,
   buildReminderWhatsAppUrl,
@@ -21,31 +32,55 @@ import {
   daysSince,
   formatDate,
   formatDZD,
+  getProfilePhoto,
   isQuoteOverdue,
 } from '../utils/format';
+import { ArtisanAvatar } from './ArtisanAvatar';
+import { DashboardPortfolioSection } from './DashboardPortfolioSection';
 
 interface DashboardViewProps {
   state: AppState;
+  prefillFromSite?: {
+    siteId: string;
+    title: string;
+    category: CatalogCategory;
+    description: string;
+    imageUrl?: string;
+    stage?: PortfolioStage;
+  } | null;
+  onConsumePrefill?: () => void;
+  onAddPortfolioItem: (item: PortfolioItem) => boolean;
+  onUpdatePortfolioItem: (item: PortfolioItem) => void;
+  onDeletePortfolioItem: (itemId: string) => void;
+  onQuotaExceeded: () => void;
+  onNotify: (msg: string) => void;
   onNewQuote: () => void;
   onNavigate: (tab: TabId) => void;
   onOpenSite: (siteId: string) => void;
   onOpenQuote: (quoteId: string) => void;
   onRemindQuote: (quoteId: string) => void;
   onOpenGuide: () => void;
-  onOpenPortfolio: () => void;
   onOpenUpgrade: () => void;
+  onOpenSettings: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   state,
+  prefillFromSite,
+  onConsumePrefill,
+  onAddPortfolioItem,
+  onUpdatePortfolioItem,
+  onDeletePortfolioItem,
+  onQuotaExceeded,
+  onNotify,
   onNewQuote,
   onNavigate,
   onOpenSite,
   onOpenQuote,
   onRemindQuote,
   onOpenGuide,
-  onOpenPortfolio,
   onOpenUpgrade,
+  onOpenSettings,
 }) => {
   const t = getTranslations(state.language);
   const isRTL = state.language === 'ar';
@@ -164,36 +199,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const hasProfileName = Boolean(state.profile.businessName.trim());
+  const displayName = hasProfileName
+    ? state.profile.businessName
+    : t.settings.newArtisanDisplayName;
+  const sublineParts = [state.profile.specialty.trim(), state.profile.address.trim()].filter(
+    Boolean
+  );
+
   return (
     <div className="space-y-6">
+      {!hasProfileName && (
+        <div className="rounded-2xl bg-orange-50 border border-orange-200 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs sm:text-sm font-medium text-[#9A3412] leading-relaxed">
+            {t.settings.newArtisanWelcome}
+          </p>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="min-h-[42px] px-4 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {t.settings.completeProfileCta}
+          </button>
+        </div>
+      )}
+
       {/* Intro row + Portfolio, Guide & Primary CTA */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          {state.profile.avatarDataUrl && (
-            <img
-              src={state.profile.avatarDataUrl}
-              alt={state.profile.businessName}
-              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border border-slate-200 shrink-0 bg-white"
-            />
-          )}
+          <ArtisanAvatar
+            photo={getProfilePhoto(state.profile)}
+            name={displayName}
+            sizeClass="w-12 h-12 sm:w-14 sm:h-14"
+            textClass="text-base sm:text-lg"
+            className="border border-slate-200 shadow-xs"
+          />
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#1E293B] truncate">
-              {t.dashboard.greeting}, {state.profile.businessName.split(' ')[0]}
+              {hasProfileName
+                ? `${t.dashboard.greeting}, ${state.profile.businessName.split(' ')[0]}`
+                : t.dashboard.greeting}
             </h1>
             <p className="text-sm text-slate-500 mt-1 truncate">
-              {state.profile.specialty} · {state.profile.address}
+              {sublineParts.length > 0 ? sublineParts.join(' · ') : t.dashboard.subtitle}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={onOpenPortfolio}
-            className="min-h-[52px] px-3.5 py-3 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-[#1E293B] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Images className="w-4 h-4 text-[#F97316] shrink-0" />
-            <span>{t.portfolio.button}</span>
-          </button>
           <button
             type="button"
             onClick={onOpenGuide}
@@ -213,33 +265,80 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Discreet Freemium / Version Test bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs sm:text-sm text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="font-bold text-[#1E293B]">{t.trial.badge}</span>
-          <span aria-hidden="true">·</span>
-          <span
-            className={
-              state.userQuotesCreated >= FREE_QUOTE_LIMIT
-                ? 'text-red-600 font-semibold'
-                : 'text-slate-600'
-            }
+      {/* SaaS Status / Freemium bar */}
+      {(() => {
+        const currentUser = getCurrentAccountUser(state);
+        const isPro = isSubscriptionActivePro(currentUser);
+        const isPending = currentUser.status === 'pending_verification';
+        const isExpired = currentUser.status === 'expired';
+        return (
+          <div
+            className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
+              isPro
+                ? 'bg-emerald-50/70 border-emerald-200'
+                : isPending
+                ? 'bg-amber-50/70 border-amber-200'
+                : 'bg-white border-slate-200'
+            }`}
           >
-            {t.trial.counterLabel(
-              Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT),
-              FREE_QUOTE_LIMIT
-            )}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenUpgrade}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Crown className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
-          <span>{t.trial.upgradeCta}</span>
-        </button>
-      </div>
+            <div className="text-xs sm:text-sm text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-mono text-[11px] font-bold text-[#1E293B] bg-slate-100 px-2 py-0.5 rounded-md">
+                {currentUser.id}
+              </span>
+              {isPro ? (
+                <span className="font-bold text-emerald-800">
+                  {currentUser.expiresAt
+                    ? t.saas.proActiveUntil(currentUser.expiresAt)
+                    : t.saas.proActiveLifetime}
+                </span>
+              ) : isPending ? (
+                <span className="font-semibold text-amber-900">
+                  {t.saas.pendingBanner}
+                </span>
+              ) : isExpired ? (
+                <span className="font-semibold text-red-700">
+                  {t.saas.expiredBanner}
+                </span>
+              ) : (
+                <>
+                  <span className="font-bold text-[#1E293B]">{t.trial.badge}</span>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={
+                      state.userQuotesCreated >= FREE_QUOTE_LIMIT
+                        ? 'text-red-600 font-semibold'
+                        : 'text-slate-600'
+                    }
+                  >
+                    {t.trial.counterLabel(
+                      Math.min(state.userQuotesCreated, FREE_QUOTE_LIMIT),
+                      FREE_QUOTE_LIMIT
+                    )}
+                  </span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onOpenUpgrade}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isPro
+                  ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white'
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+              <span>
+                {isPro
+                  ? t.saas.statuses.active_pro
+                  : isPending
+                  ? t.saas.statuses.pending_verification
+                  : t.trial.upgradeCta}
+              </span>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* 3 KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -574,6 +673,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* Portfolio & Réalisations quick management (without public link or sharing controls) */}
+      <DashboardPortfolioSection
+        state={state}
+        prefillFromSite={prefillFromSite}
+        onConsumePrefill={onConsumePrefill}
+        onAddPortfolioItem={onAddPortfolioItem}
+        onUpdatePortfolioItem={onUpdatePortfolioItem}
+        onDeletePortfolioItem={onDeletePortfolioItem}
+        onQuotaExceeded={onQuotaExceeded}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

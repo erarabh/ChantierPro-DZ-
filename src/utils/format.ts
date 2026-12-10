@@ -351,8 +351,24 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   });
 }
 
+export function getProfilePhoto(profile: ArtisanProfile): string | undefined {
+  return profile.photo || profile.avatarDataUrl || undefined;
+}
+
+export function getArtisanInitials(name: string): string {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'CP';
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  return `${words[0][0] || ''}${words[words.length - 1][0] || ''}`.toUpperCase();
+}
+
 /**
- * Center-crops to a square and compresses under maxBytes (default < 150 Ko).
+ * Center-crops to a square (max 200x200px) and compresses to lightweight JPEG (~0.75).
  */
 export async function compressSquareAvatarToDataUrl(
   file: File,
@@ -363,7 +379,7 @@ export async function compressSquareAvatarToDataUrl(
   const sx = Math.floor((img.width - side) / 2);
   const sy = Math.floor((img.height - side) / 2);
 
-  for (const dim of [320, 240, 180]) {
+  for (const dim of [200, 160]) {
     const canvas = document.createElement('canvas');
     canvas.width = dim;
     canvas.height = dim;
@@ -371,7 +387,7 @@ export async function compressSquareAvatarToDataUrl(
     if (!ctx) throw new Error('Canvas indisponible.');
     ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
 
-    for (const quality of [0.84, 0.7, 0.56, 0.42]) {
+    for (const quality of [0.75, 0.62, 0.48]) {
       const url = canvas.toDataURL('image/jpeg', quality);
       if (dataUrlByteSize(url) <= maxBytes) {
         return url;
@@ -384,7 +400,7 @@ export async function compressSquareAvatarToDataUrl(
   const ctx = fallbackCanvas.getContext('2d');
   if (!ctx) throw new Error('Canvas indisponible.');
   ctx.drawImage(img, sx, sy, side, side, 0, 0, 160, 160);
-  return fallbackCanvas.toDataURL('image/jpeg', 0.4);
+  return fallbackCanvas.toDataURL('image/jpeg', 0.45);
 }
 
 /**
@@ -475,15 +491,35 @@ export function buildPortfolioWhatsAppUrl(
 }
 
 export function buildDirectQuoteRequestUrl(
-  profile: ArtisanProfile,
-  msgLang: WhatsAppLang
+  profile: Pick<ArtisanProfile, 'businessName' | 'phone'>,
+  msgLang: WhatsAppLang | Language
 ): string {
   const phone = formatPhoneForWhatsApp(profile.phone);
+  const artisanName = profile.businessName.trim() || 'Artisan';
   const text =
-    msgLang === 'darija'
-      ? `Salam ${profile.businessName}, cheft el portfolio ta3ek w habbit nsaqsik 3la devis.`
-      : `Bonjour ${profile.businessName}, j'ai consulté votre portfolio et je souhaite demander un devis.`;
+    msgLang === 'darija' || msgLang === 'ar'
+      ? `السلام عليكم ${artisanName}، شفت معرض أعمالكم في ChantierPro DZ وبغيت نطلب كشف أسعار (devis) بخصوص...`
+      : `Bonjour ${artisanName}, j'ai vu votre portfolio ChantierPro DZ et je souhaite demander un devis pour...`;
   return phone
     ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
     : `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
+
+export function buildPublicPortfolioLinkMessage(
+  publicUrl: string,
+  msgLang: WhatsAppLang
+): string {
+  if (msgLang === 'darija') {
+    return `السلام عليكم، هاو ليك معرض أعمالي وبعض الإنجازات الأخيرة تاوعي : ${publicUrl}. مرحبا بكم تتواصلوا معايا لطلب كشف أسعار مجاني !`;
+  }
+  return `Bonjour, voici mon portfolio et quelques exemples de mes réalisations récentes : ${publicUrl}. N'hésitez pas à me contacter pour un devis gratuit !`;
+}
+
+export function buildPublicPortfolioLinkWhatsAppUrl(
+  publicUrl: string,
+  msgLang: WhatsAppLang
+): string {
+  const text = buildPublicPortfolioLinkMessage(publicUrl, msgLang);
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+

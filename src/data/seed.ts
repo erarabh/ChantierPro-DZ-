@@ -1,11 +1,98 @@
-import type { AppState } from '../types';
+import type { AccountUser, AppState } from '../types';
 import { DEFAULT_CATALOG } from './catalog';
+import { generateSaasUserId } from '../services/saas';
 
 export const STORAGE_KEY = 'chantierpro_dz_state_v1';
 export const FREE_QUOTE_LIMIT = 3;
 export const FREE_PORTFOLIO_LIMIT = 2;
 
+export const SEED_SAAS_USERS: AccountUser[] = [
+  {
+    id: 'USR-DZ-1001',
+    username: 'karim',
+    password: '123456',
+    role: 'artisan',
+    name: 'Karim Benali',
+    specialty: 'Plombier Chauffagiste & Rénovation',
+    city: 'Hydra, Alger',
+    specialtyOrCity: 'Plombier Chauffagiste · Hydra, Alger',
+    phone: '0554 18 42 90',
+    email: 'karim.benali@example.dz',
+    status: 'free_test',
+    createdAt: '2026-11-01',
+  },
+  {
+    id: 'USR-DZ-1042',
+    username: 'nabil',
+    password: '123456',
+    role: 'artisan',
+    name: 'Nabil Mansouri',
+    specialty: 'Électricien Bâtiment & Domotique',
+    city: 'Oran',
+    specialtyOrCity: 'Électricien Bâtiment · Oran',
+    phone: '0662 41 19 80',
+    email: 'nabil.elec@example.dz',
+    status: 'pending_verification',
+    planDays: 90,
+    ccpReference: 'CCP-2026-88412',
+    proofSubmittedAt: '2026-12-08',
+    createdAt: '2026-11-18',
+  },
+  {
+    id: 'USR-DZ-1089',
+    username: 'yacine',
+    password: '123456',
+    role: 'artisan',
+    name: 'Yacine Rahmani',
+    specialty: 'Peintre Décorateur & Placoplâtre',
+    city: 'Blida',
+    specialtyOrCity: 'Peintre Décorateur · Blida',
+    phone: '0771 92 05 34',
+    status: 'active_pro',
+    planDays: 365,
+    ccpReference: 'BARIDI-991042',
+    activatedAt: '2026-10-15',
+    expiresAt: '2027-10-15',
+    createdAt: '2026-10-12',
+  },
+  {
+    id: 'USR-DZ-1120',
+    username: 'amine',
+    password: '123456',
+    role: 'particulier',
+    name: 'Amine Khelifi',
+    city: 'Bab Ezzouar, Alger',
+    specialtyOrCity: 'Bab Ezzouar, Alger',
+    phone: '0550 74 21 88',
+    email: 'amine.k@example.dz',
+    status: 'free_test',
+    createdAt: '2026-11-29',
+  },
+  {
+    id: 'USR-DZ-1155',
+    username: 'farid',
+    password: '123456',
+    role: 'artisan',
+    name: 'Farid Bouzid',
+    specialty: 'Carreleur & Pose Marbre',
+    city: 'Constantine',
+    specialtyOrCity: 'Carreleur · Constantine',
+    phone: '0558 30 67 11',
+    status: 'expired',
+    planDays: 30,
+    ccpReference: 'CCP-2026-71023',
+    activatedAt: '2026-10-01',
+    expiresAt: '2026-10-31',
+    createdAt: '2026-09-28',
+  },
+];
+
 export const SEED_STATE: AppState = {
+  isAuthenticated: false,
+  activeSpace: 'artisan',
+  userRole: 'artisan',
+  currentUserId: 'USR-DZ-1001',
+  saasUsers: SEED_SAAS_USERS,
   language: 'fr',
   whatsappLang: 'fr',
   userQuotesCreated: 0,
@@ -318,6 +405,61 @@ export const SEED_STATE: AppState = {
   ],
 };
 
+export function createBlankState(
+  language: AppState['language'] = 'fr',
+  whatsappLang: AppState['whatsappLang'] = 'fr'
+): AppState {
+  const newUserId = generateSaasUserId();
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(today.getDate()).padStart(2, '0')}`;
+  const blankUser: AccountUser = {
+    id: newUserId,
+    username: `artisan_${newUserId.slice(-4)}`,
+    password: '123456',
+    role: 'artisan',
+    name: language === 'ar' ? 'حرفي جديد' : 'Nouvel Artisan',
+    specialtyOrCity: '',
+    phone: '',
+    status: 'free_test',
+    createdAt: todayIso,
+  };
+
+  return {
+    isAuthenticated: true,
+    activeSpace: 'artisan',
+    userRole: 'artisan',
+    currentUserId: newUserId,
+    saasUsers: [blankUser],
+    language,
+    whatsappLang,
+    isBlankMode: true,
+    userQuotesCreated: 0,
+    catalog: DEFAULT_CATALOG,
+    profile: {
+      businessName: '',
+      specialty: '',
+      phone: '',
+      address: '',
+      nif: undefined,
+      nis: undefined,
+      ccpRip: undefined,
+      accountHolder: undefined,
+      photo: undefined,
+      avatarDataUrl: undefined,
+      showAvatarOnPdf: true,
+      defaultDepositPercent: 40,
+    },
+    portfolio: [],
+    clients: [],
+    quotes: [],
+    sites: [],
+    payments: [],
+  };
+}
+
 export function loadAppState(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -326,8 +468,77 @@ export function loadAppState(): AppState {
     if (!parsed || !Array.isArray(parsed.clients) || !Array.isArray(parsed.quotes)) {
       return SEED_STATE;
     }
+    const parsedProfile = parsed.profile as Partial<AppState['profile']> | undefined;
+    const normalizedPhoto =
+      parsedProfile?.photo || parsedProfile?.avatarDataUrl || undefined;
+
+    const loadedProfile: AppState['profile'] = parsedProfile
+      ? {
+          businessName: parsedProfile.businessName ?? '',
+          specialty: parsedProfile.specialty ?? '',
+          phone: parsedProfile.phone ?? '',
+          address: parsedProfile.address ?? '',
+          nif: parsedProfile.nif || undefined,
+          nis: parsedProfile.nis || undefined,
+          ccpRip: parsedProfile.ccpRip || undefined,
+          accountHolder: parsedProfile.accountHolder || undefined,
+          photo: normalizedPhoto,
+          avatarDataUrl: normalizedPhoto,
+          showAvatarOnPdf: parsedProfile.showAvatarOnPdf !== false,
+          defaultDepositPercent:
+            typeof parsedProfile.defaultDepositPercent === 'number'
+              ? parsedProfile.defaultDepositPercent
+              : 40,
+        }
+      : SEED_STATE.profile;
+
+    const loadedCurrentId =
+      typeof parsed.currentUserId === 'string' && parsed.currentUserId.trim()
+        ? parsed.currentUserId
+        : SEED_STATE.currentUserId;
+    const loadedRole =
+      parsed.userRole === 'particulier' ? 'particulier' : 'artisan';
+    const loadedSpace =
+      parsed.activeSpace === 'super_admin'
+        ? 'super_admin'
+        : parsed.activeSpace === 'particulier' || loadedRole === 'particulier'
+        ? 'particulier'
+        : 'artisan';
+
+    const rawUsers =
+      Array.isArray(parsed.saasUsers) && parsed.saasUsers.length > 0
+        ? parsed.saasUsers
+        : SEED_SAAS_USERS;
+
+    const loadedUsers: AccountUser[] = rawUsers.map((u, idx) => {
+      const seedMatch = SEED_SAAS_USERS.find((s) => s.id === u.id);
+      const fallbackUsername =
+        u.username ||
+        seedMatch?.username ||
+        (u.name || `user${idx + 1}`).trim().split(/\s+/)[0].toLowerCase();
+      const base: AccountUser = {
+        ...u,
+        username: fallbackUsername,
+        password: u.password || seedMatch?.password || '123456',
+      };
+      if (u.id === loadedCurrentId && !Array.isArray(parsed.saasUsers)) {
+        return {
+          ...base,
+          role: loadedRole,
+          name: loadedProfile.businessName || base.name,
+          phone: loadedProfile.phone || base.phone,
+        };
+      }
+      return base;
+    });
+
     return {
-      profile: { ...SEED_STATE.profile, ...(parsed.profile || {}) },
+      isAuthenticated: Boolean(parsed.isAuthenticated),
+      activeSpace: loadedSpace,
+      userRole: loadedRole,
+      currentUserId: loadedCurrentId,
+      saasUsers: loadedUsers,
+      profile: loadedProfile,
       clients: parsed.clients,
       quotes: parsed.quotes,
       sites: Array.isArray(parsed.sites)
@@ -343,14 +554,14 @@ export function loadAppState(): AppState {
         Array.isArray(parsed.catalog) && parsed.catalog.length > 0
           ? parsed.catalog
           : DEFAULT_CATALOG,
-      portfolio:
-        Array.isArray(parsed.portfolio) && parsed.portfolio.length > 0
-          ? parsed.portfolio
-          : SEED_STATE.portfolio,
+      portfolio: Array.isArray(parsed.portfolio)
+        ? parsed.portfolio
+        : SEED_STATE.portfolio,
       userQuotesCreated:
         typeof parsed.userQuotesCreated === 'number' && parsed.userQuotesCreated >= 0
           ? Math.floor(parsed.userQuotesCreated)
           : 0,
+      isBlankMode: Boolean(parsed.isBlankMode),
       language: parsed.language === 'ar' ? 'ar' : 'fr',
       whatsappLang: parsed.whatsappLang === 'darija' ? 'darija' : 'fr',
     };
