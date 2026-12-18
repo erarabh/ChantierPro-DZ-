@@ -85,6 +85,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           phone: phone.trim(),
           password,
           role,
+          fullName: trimmedUser,
           specialty: role === 'artisan' ? specialty.trim() : undefined,
           city: city.trim() || undefined,
         });

@@ -10,22 +10,19 @@ create table if not exists public.app_users (
   id text primary key,
   username text not null unique,
   phone text not null,
-  phone_digits text not null unique,
   password_hash text not null,
   role text not null check (role in ('artisan', 'particulier', 'super_admin')),
-  name text not null,
-  specialty text,
-  city text,
-  email text,
-  photo_url text,
   subscription_status text not null default 'free_test'
     check (subscription_status in ('free_test', 'pending_verification', 'active_pro', 'expired')),
-  plan_days text,
-  ccp_reference text,
-  proof_submitted_at text,
-  activated_at text,
+  plan_code text,
+  full_name text,
+  specialty text,
+  wilaya text,
+  avatar_url text,
+  bio text,
   expires_at text,
-  created_at timestamptz not null default now()
+  activated_at text,
+  activated_by text
 );
 
 create index if not exists idx_app_users_role on public.app_users (role);
@@ -165,17 +162,19 @@ create policy "lead_requests_anon_all" on public.lead_requests for all using (tr
 --          '<VOTRE_MOT_DE_PASSE>'::text as pwd
 -- )
 -- insert into public.app_users (
---   id, username, phone, phone_digits, password_hash, role, name, subscription_status
+--   id, username, phone, password_hash, role, subscription_status, plan_code, full_name, activated_at, activated_by
 -- )
 -- select
 --   'SA-DZ-0001',
 --   'Rabeh',
---   '0554 88 94 58',
 --   '0554889458',
 --   'sha256$' || salt || '$' || encode(digest(salt || ':' || pwd, 'sha256'), 'hex'),
 --   'super_admin',
+--   'active_pro',
+--   'unlimited',
 --   'Rabeh (Super Admin)',
---   'active_pro'
+--   to_char(now(), 'YYYY-MM-DD'),
+--   'system'
 -- from cfg
 -- on conflict (username) do nothing;
 -- ============================================================

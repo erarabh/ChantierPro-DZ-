@@ -152,9 +152,11 @@ export interface AccountUser {
   password?: string; // Jamais stocké en clair côté client
   role: AccountRole;
   name: string;
+  full_name?: string;
   specialtyOrCity: string;
   specialty?: string;
   city?: string;
+  bio?: string;
   phone: string;
   email?: string;
   photo?: string;
@@ -163,6 +165,7 @@ export interface AccountUser {
   ccpReference?: string;
   proofSubmittedAt?: string;
   activatedAt?: string;
+  activatedBy?: string;
   expiresAt?: string; // undefined when unlimited
   createdAt: string;
   publishedItems?: PublicPortfolioItem[];

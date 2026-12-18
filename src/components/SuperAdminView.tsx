@@ -137,7 +137,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       const phoneDigits = u.phone.replace(/\D/g, '');
       return (
         u.username.toLowerCase().includes(q) ||
-        u.name.toLowerCase().includes(q) ||
+        (u.full_name || u.username).toLowerCase().includes(q) ||
         u.id.toLowerCase().includes(q) ||
         u.phone.toLowerCase().includes(q) ||
         (qDigits.length > 0 && phoneDigits.includes(qDigits)) ||
@@ -567,10 +567,10 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         <h3 className="text-base font-bold text-[#1E293B]">
                           {user.username}
                         </h3>
-                        {user.name &&
-                          user.name.toLowerCase() !== user.username.toLowerCase() && (
+                        {user.full_name &&
+                          user.full_name.toLowerCase() !== user.username.toLowerCase() && (
                             <span className="text-xs font-medium text-slate-500">
-                              ({user.name})
+                              ({user.full_name || user.username})
                             </span>
                           )}
                         <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-bold text-[#1E293B]">

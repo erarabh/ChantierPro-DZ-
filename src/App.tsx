@@ -150,7 +150,8 @@ function syncArtisanToSaasUsers(
     u.id === userId && u.role === 'artisan'
       ? {
           ...u,
-          name: businessName || u.name,
+          name: businessName || u.full_name || u.name,
+          full_name: businessName || u.full_name || u.name,
           phone: phone || u.phone,
           specialty: specialty || u.specialty,
           city: city || u.city,
@@ -375,7 +376,7 @@ export default function App() {
           currentUserId: user.id,
           saasUsers: [user],
         }));
-        notify(t.auth.welcomeBack(user.name || user.username));
+        notify(t.auth.welcomeBack(user.full_name || user.username));
         await refreshAdminData();
         return;
       }
@@ -392,7 +393,7 @@ export default function App() {
           currentUserId: user.id,
           saasUsers: [user],
         }));
-        notify(t.auth.welcomeBack(user.name || user.username));
+        notify(t.auth.welcomeBack(user.full_name || user.username));
         return;
       }
 
@@ -421,7 +422,7 @@ export default function App() {
       }
 
       const fallbackProfile: ArtisanProfile = {
-        businessName: user.name || user.username,
+        businessName: user.full_name || user.username,
         specialty: user.specialty || '',
         phone: user.phone || '',
         address: user.city || '',
@@ -504,7 +505,7 @@ export default function App() {
 
       hydratedArtisanIdRef.current = user.id;
       setActiveTab('dashboard');
-      notify(t.auth.welcomeBack(user.name || user.username));
+      notify(t.auth.welcomeBack(user.full_name || user.username));
     },
     [notify, refreshAdminData, t.auth.networkError, t.auth.welcomeBack]
   );
@@ -1219,6 +1220,7 @@ export default function App() {
       decision,
       days,
       adminNote,
+      activatedBy: currentUser?.username,
     });
     setCcpPayments((prev) =>
       prev.map((p) => (p.id === result.payment.id ? result.payment : p))
@@ -1241,6 +1243,7 @@ export default function App() {
       status: 'active_pro',
       planDays: days,
       ccpReference,
+      activatedBy: currentUser?.username,
     });
     setState((prev) => ({
       ...prev,

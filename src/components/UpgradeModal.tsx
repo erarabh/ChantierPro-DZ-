@@ -97,7 +97,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     : t.trial.manualSubtitle;
 
   const accountName =
-    profile.businessName.trim() || currentUser.name || currentUser.username;
+    profile.businessName.trim() || currentUser.full_name || currentUser.username;
   const accountPhone = profile.phone.trim() || currentUser.phone || '';
 
   const proofRole = currentUser.role === 'artisan' ? 'artisan' : 'particulier';

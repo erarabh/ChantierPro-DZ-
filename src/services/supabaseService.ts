@@ -48,7 +48,10 @@ const VALID_CATEGORIES = new Set<CatalogCategory>([
 const VALID_STAGES = new Set<PortfolioStage>(['finished', 'before', 'after']);
 
 function parsePlanDays(raw: unknown): PlanDurationDays | undefined {
-  if (raw === 'unlimited') return 'unlimited';
+  if (raw === 'unlimited' || raw === 'lifetime') return 'unlimited';
+  if (raw === '30d' || raw === '1m') return 30;
+  if (raw === '90d' || raw === '3m') return 90;
+  if (raw === '365d' || raw === '1y') return 365;
   const num = Number(raw);
   if (num === 30 || num === 90 || num === 365) return num;
   return undefined;
@@ -129,51 +132,52 @@ async function verifyPasswordHash(password: string, stored: string): Promise<boo
 // ============================================================
 // Row mappers (explicit safe column projections, never exposing password_hash)
 // ============================================================
+// Exact existing columns of public.app_users:
+// id, username, phone, password_hash, role, subscription_status, plan_code,
+// full_name, specialty, wilaya, avatar_url, bio, expires_at, activated_at, activated_by
 interface AppUserRow {
   id: string;
   username: string;
   phone: string;
-  phone_digits?: string;
   password_hash?: string;
   role: AccountRole;
-  name: string;
-  specialty?: string | null;
-  city?: string | null;
-  email?: string | null;
-  photo_url?: string | null;
   subscription_status: SubscriptionStatus;
-  plan_days?: string | null;
-  ccp_reference?: string | null;
-  proof_submitted_at?: string | null;
-  activated_at?: string | null;
+  plan_code?: string | null;
+  full_name?: string | null;
+  specialty?: string | null;
+  wilaya?: string | null;
+  avatar_url?: string | null;
+  bio?: string | null;
   expires_at?: string | null;
-  created_at?: string | null;
+  activated_at?: string | null;
+  activated_by?: string | null;
 }
 
 const PUBLIC_USER_COLUMNS =
-  'id, username, phone, role, name, specialty, city, email, photo_url, subscription_status, plan_days, ccp_reference, proof_submitted_at, activated_at, expires_at, created_at';
+  'id, username, phone, role, subscription_status, plan_code, full_name, specialty, wilaya, avatar_url, bio, expires_at, activated_at, activated_by';
 
 function mapAppUserRow(row: AppUserRow): AccountUser {
+  const displayName = (row.full_name || '').trim() || row.username;
   const specialty = row.specialty?.trim() || undefined;
-  const city = row.city?.trim() || undefined;
+  const wilaya = row.wilaya?.trim() || undefined;
   return {
     id: row.id,
     username: row.username,
     role: row.role,
-    name: row.name || row.username,
+    name: displayName,
+    full_name: displayName,
     specialty,
-    city,
-    specialtyOrCity: [specialty, city].filter(Boolean).join(' · '),
+    city: wilaya,
+    bio: row.bio?.trim() || undefined,
+    specialtyOrCity: [specialty, wilaya].filter(Boolean).join(' · '),
     phone: row.phone,
-    email: row.email || undefined,
-    photo: isSafeDisplayUrl(row.photo_url),
+    photo: isSafeDisplayUrl(row.avatar_url),
     status: row.subscription_status || 'free_test',
-    planDays: parsePlanDays(row.plan_days),
-    ccpReference: row.ccp_reference || undefined,
-    proofSubmittedAt: row.proof_submitted_at || undefined,
+    planDays: parsePlanDays(row.plan_code),
     activatedAt: row.activated_at || undefined,
+    activatedBy: row.activated_by || undefined,
     expiresAt: row.expires_at || undefined,
-    createdAt: (row.created_at || formatTodayISO()).slice(0, 10),
+    createdAt: (row.activated_at || formatTodayISO()).slice(0, 10),
   };
 }
 
@@ -311,14 +315,16 @@ export async function loginWithSupabase(
     .from('app_users')
     .select(`${PUBLIC_USER_COLUMNS}, password_hash`)
     .ilike('username', cleanUser)
-    .eq('phone_digits', phoneDigits)
-    .maybeSingle();
+    .limit(5);
 
   if (error) {
     throw new AuthServiceError('network', error.message || 'Erreur de connexion Supabase.');
   }
 
-  if (!data) {
+  const rows = (data || []) as AppUserRow[];
+  const matched = rows.find((r) => normalizePhoneDigits(r.phone) === phoneDigits);
+
+  if (!matched) {
     // Allow one-time Super Admin bootstrap only when no super_admin row exists yet
     const matchesAdminIdentity =
       cleanUser === SUPER_ADMIN_CONTACT.username &&
@@ -338,13 +344,12 @@ export async function loginWithSupabase(
     throw new AuthServiceError('invalid_credentials', 'Identifiants invalides.');
   }
 
-  const row = data as AppUserRow;
-  const ok = await verifyPasswordHash(password, row.password_hash || '');
+  const ok = await verifyPasswordHash(password, matched.password_hash || '');
   if (!ok) {
     throw new AuthServiceError('invalid_credentials', 'Identifiants invalides.');
   }
 
-  return mapAppUserRow(row);
+  return mapAppUserRow(matched);
 }
 
 export async function claimInitialSuperAdmin(password: string): Promise<AccountUser> {
@@ -370,17 +375,25 @@ export async function claimInitialSuperAdmin(password: string): Promise<AccountU
   }
 
   const passwordHash = await hashPassword(password);
+  const today = formatTodayISO();
   const { data, error } = await client
     .from('app_users')
     .insert({
       id: 'SA-DZ-0001',
       username: SUPER_ADMIN_CONTACT.username,
-      phone: '0554 88 94 58',
-      phone_digits: SUPER_ADMIN_CONTACT.phone,
+      phone: SUPER_ADMIN_CONTACT.phone,
       password_hash: passwordHash,
       role: 'super_admin',
-      name: 'Rabeh (Super Admin)',
       subscription_status: 'active_pro',
+      plan_code: 'unlimited',
+      full_name: 'Rabeh (Super Admin)',
+      specialty: null,
+      wilaya: null,
+      avatar_url: null,
+      bio: null,
+      expires_at: null,
+      activated_at: today,
+      activated_by: 'system',
     })
     .select(PUBLIC_USER_COLUMNS)
     .single();
@@ -396,8 +409,10 @@ export async function registerWithSupabase(params: {
   phone: string;
   password: string;
   role: UserRole;
+  fullName?: string;
   specialty?: string;
   city?: string;
+  bio?: string;
 }): Promise<AccountUser> {
   if (!isSupabaseConfigured) {
     throw new AuthServiceError(
@@ -407,7 +422,8 @@ export async function registerWithSupabase(params: {
   }
   const client = getSupabaseClient();
   const cleanUser = params.username.trim();
-  const phoneDigits = normalizePhoneDigits(params.phone);
+  const cleanPhone = params.phone.trim();
+  const phoneDigits = normalizePhoneDigits(cleanPhone);
 
   if (!cleanUser || !phoneDigits || !params.password) {
     throw new AuthServiceError('invalid_credentials', 'Champs requis manquants.');
@@ -419,11 +435,13 @@ export async function registerWithSupabase(params: {
     throw new AuthServiceError('duplicate', 'Identifiant ou téléphone réservé.');
   }
 
+  const safeUserFilter = cleanUser.replace(/[%,()]/g, '');
+  const safePhoneFilter = cleanPhone.replace(/[%,()]/g, '');
   const { data: existing, error: lookupErr } = await client
     .from('app_users')
-    .select('id')
-    .or(`username.ilike.${cleanUser.replace(/[%,()]/g, '')},phone_digits.eq.${phoneDigits}`)
-    .limit(1);
+    .select('id, phone')
+    .or(`username.ilike.${safeUserFilter},phone.eq.${safePhoneFilter},phone.eq.${phoneDigits}`)
+    .limit(5);
 
   if (lookupErr) {
     throw new AuthServiceError('network', lookupErr.message);
@@ -434,22 +452,28 @@ export async function registerWithSupabase(params: {
 
   const id = generateSaasUserId();
   const passwordHash = await hashPassword(params.password);
+  const cleanFullName = params.fullName?.trim() || cleanUser;
   const cleanSpecialty = params.role === 'artisan' ? params.specialty?.trim() || null : null;
-  const cleanCity = params.city?.trim() || null;
+  const cleanWilaya = params.city?.trim() || null;
 
   const { data, error } = await client
     .from('app_users')
     .insert({
       id,
       username: cleanUser,
-      phone: params.phone.trim(),
-      phone_digits: phoneDigits,
+      phone: cleanPhone,
       password_hash: passwordHash,
       role: params.role,
-      name: cleanUser,
-      specialty: cleanSpecialty,
-      city: cleanCity,
       subscription_status: 'free_test',
+      plan_code: null,
+      full_name: cleanFullName,
+      specialty: cleanSpecialty,
+      wilaya: cleanWilaya,
+      avatar_url: null,
+      bio: params.bio?.trim() || null,
+      expires_at: null,
+      activated_at: null,
+      activated_by: null,
     })
     .select(PUBLIC_USER_COLUMNS)
     .single();
@@ -466,10 +490,10 @@ export async function registerWithSupabase(params: {
       artisan_id: id,
       workspace_data: {
         profile: {
-          businessName: cleanUser,
+          businessName: cleanFullName,
           specialty: cleanSpecialty || '',
-          phone: params.phone.trim(),
-          address: cleanCity || '',
+          phone: cleanPhone,
+          address: cleanWilaya || '',
           showAvatarOnPdf: true,
           defaultDepositPercent: 40,
         },
@@ -494,7 +518,7 @@ export async function fetchAllAppUsers(): Promise<AccountUser[]> {
   const { data, error } = await client
     .from('app_users')
     .select(PUBLIC_USER_COLUMNS)
-    .order('created_at', { ascending: false });
+    .order('username', { ascending: true });
   if (error) throw new Error(error.message);
   return (data || []).map((row) => mapAppUserRow(row as AppUserRow));
 }
@@ -517,7 +541,6 @@ export async function submitCcpPaymentProof(params: {
   ccpReference?: string;
 }): Promise<{ payment: CcpPaymentRequest; user: AccountUser }> {
   const client = getSupabaseClient();
-  const today = formatTodayISO();
   const paymentId = `CCP-${Date.now().toString(36).toUpperCase()}`;
 
   const { data: payData, error: payErr } = await client
@@ -526,7 +549,7 @@ export async function submitCcpPaymentProof(params: {
       id: paymentId,
       user_id: params.user.id,
       username: params.user.username,
-      user_name: params.user.name,
+      user_name: params.user.full_name || params.user.name || params.user.username,
       user_phone: params.user.phone,
       user_email: params.email || params.user.email || null,
       plan_days: serializePlanDays(params.planDays) || '30',
@@ -545,10 +568,7 @@ export async function submitCcpPaymentProof(params: {
     .from('app_users')
     .update({
       subscription_status: 'pending_verification',
-      plan_days: serializePlanDays(params.planDays),
-      email: params.email || params.user.email || null,
-      ccp_reference: params.ccpReference || params.user.ccpReference || null,
-      proof_submitted_at: today,
+      plan_code: serializePlanDays(params.planDays),
     })
     .eq('id', params.user.id)
     .select(PUBLIC_USER_COLUMNS)
@@ -558,9 +578,15 @@ export async function submitCcpPaymentProof(params: {
     throw new Error(userErr?.message || 'Impossible de mettre à jour le statut utilisateur.');
   }
 
+  const mappedUser = mapAppUserRow(userData as AppUserRow);
   return {
     payment: mapCcpPaymentRow(payData as CcpPaymentRow),
-    user: mapAppUserRow(userData as AppUserRow),
+    user: {
+      ...mappedUser,
+      email: params.email || params.user.email,
+      ccpReference: params.ccpReference || params.user.ccpReference,
+      proofSubmittedAt: formatTodayISO(),
+    },
   };
 }
 
@@ -568,6 +594,7 @@ export async function updateAppUserSubscription(params: {
   userId: string;
   status: SubscriptionStatus;
   planDays?: PlanDurationDays;
+  activatedBy?: string;
   ccpReference?: string;
 }): Promise<AccountUser> {
   const client = getSupabaseClient();
@@ -577,19 +604,16 @@ export async function updateAppUserSubscription(params: {
     subscription_status: params.status,
   };
 
-  if (params.ccpReference !== undefined) {
-    patch.ccp_reference = params.ccpReference || null;
-  }
-
   if (params.status === 'active_pro') {
     const days = params.planDays || 30;
-    patch.plan_days = serializePlanDays(days);
+    patch.plan_code = serializePlanDays(days);
     patch.activated_at = today;
+    patch.activated_by = params.activatedBy || SUPER_ADMIN_CONTACT.username;
     patch.expires_at = days === 'unlimited' ? null : addDaysToIsoDate(today, days);
-  } else if (params.status === 'pending_verification') {
-    patch.proof_submitted_at = today;
   } else if (params.status === 'free_test') {
+    patch.plan_code = null;
     patch.activated_at = null;
+    patch.activated_by = null;
     patch.expires_at = null;
   }
 
@@ -603,7 +627,10 @@ export async function updateAppUserSubscription(params: {
   if (error || !data) {
     throw new Error(error?.message || 'Mise à jour du compte impossible.');
   }
-  return mapAppUserRow(data as AppUserRow);
+  const mappedUser = mapAppUserRow(data as AppUserRow);
+  return params.ccpReference !== undefined
+    ? { ...mappedUser, ccpReference: params.ccpReference || undefined }
+    : mappedUser;
 }
 
 export async function reviewCcpPayment(params: {
@@ -611,6 +638,7 @@ export async function reviewCcpPayment(params: {
   decision: 'approved' | 'rejected';
   days?: PlanDurationDays;
   adminNote?: string;
+  activatedBy?: string;
 }): Promise<{ payment: CcpPaymentRequest; user: AccountUser }> {
   const client = getSupabaseClient();
   const chosenDays = params.days || params.payment.planDays || 30;
@@ -635,6 +663,7 @@ export async function reviewCcpPayment(params: {
     userId: params.payment.userId,
     status: params.decision === 'approved' ? 'active_pro' : 'free_test',
     planDays: chosenDays,
+    activatedBy: params.activatedBy,
     ccpReference: params.adminNote || params.payment.ccpReference,
   });
 
@@ -646,24 +675,28 @@ export async function reviewCcpPayment(params: {
 
 export async function updateAppUserProfile(
   userId: string,
-  profile: ArtisanProfile
+  profile: ArtisanProfile,
+  bio?: string
 ): Promise<AccountUser> {
   const client = getSupabaseClient();
   const photo = getProfilePhoto(profile);
   const patch: Record<string, string | null> = {
     specialty: profile.specialty.trim() || null,
-    city: profile.address.trim() || null,
+    wilaya: profile.address.trim() || null,
   };
   if (profile.businessName.trim()) {
-    patch.name = profile.businessName.trim();
+    patch.full_name = profile.businessName.trim();
   }
   if (profile.phone.trim()) {
     patch.phone = profile.phone.trim();
   }
   if (!photo) {
-    patch.photo_url = null;
+    patch.avatar_url = null;
   } else if (!photo.startsWith('data:')) {
-    patch.photo_url = photo;
+    patch.avatar_url = photo;
+  }
+  if (bio !== undefined) {
+    patch.bio = bio.trim() || null;
   }
 
   const { data, error } = await client
@@ -866,7 +899,7 @@ export async function fetchDirectoryArtisansFromSupabase(): Promise<DirectoryArt
         .select(PUBLIC_USER_COLUMNS)
         .eq('role', 'artisan')
         .neq('subscription_status', 'expired')
-        .order('created_at', { ascending: false }),
+        .order('full_name', { ascending: true }),
       client
         .from('portfolio_items')
         .select('*')
@@ -898,7 +931,7 @@ export async function fetchDirectoryArtisansFromSupabase(): Promise<DirectoryArt
     const specialty = user.specialty || 'Artisan Bâtiment';
     return {
       id: user.id,
-      businessName: user.name || user.username,
+      businessName: user.full_name || user.username,
       specialty,
       category: inferCategoryFromSpecialty(specialty),
       city: user.city || 'Alger',
@@ -949,7 +982,7 @@ export async function fetchPublicPortfolioByArtisanId(
     source: 'cloud',
     verified: isSubscriptionActivePro(user),
     artisan: {
-      businessName: user.name || user.username,
+      businessName: user.full_name || user.username,
       specialty: user.specialty || '',
       phone: user.phone,
       address: user.city || '',

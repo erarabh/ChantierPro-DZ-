@@ -240,7 +240,7 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
       city: formCity.trim(),
       description: formDesc.trim(),
       clientPhone: formPhone.trim(),
-      clientName: currentUser.name || currentUser.username,
+      clientName: currentUser.full_name || currentUser.username,
       lang,
     });
 
@@ -250,7 +250,7 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
         artisanId: chosenFormArtisan?.id,
         artisanName: chosenFormArtisan?.businessName,
         clientUserId: currentUser.id,
-        clientName: currentUser.name || currentUser.username,
+        clientName: currentUser.full_name || currentUser.username,
         clientPhone: formPhone.trim(),
         specialty: formSpecialty.trim(),
         city: formCity.trim(),
