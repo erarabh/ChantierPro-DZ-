@@ -13,6 +13,7 @@ import {
 import type {
   AppState,
   CatalogCategory,
+  LeadRequest,
   PortfolioItem,
   PortfolioStage,
   Quote,
@@ -40,6 +41,11 @@ import { DashboardPortfolioSection } from './DashboardPortfolioSection';
 
 interface DashboardViewProps {
   state: AppState;
+  leads?: LeadRequest[];
+  onUpdateLeadStatus?: (
+    leadId: string,
+    status: 'new' | 'contacted' | 'closed'
+  ) => void;
   prefillFromSite?: {
     siteId: string;
     title: string;
@@ -66,6 +72,8 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   state,
+  leads = [],
+  onUpdateLeadStatus,
   prefillFromSite,
   onConsumePrefill,
   onAddPortfolioItem,
@@ -673,6 +681,64 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* Incoming client quote requests (Supabase lead_requests) */}
+      {leads.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#1E293B]">
+              {t.dashboard.incomingLeadsTitle}
+              <span className="ms-2 text-xs font-semibold text-[#F97316] tabular-nums">
+                ({leads.filter((l) => l.status === 'new').length})
+              </span>
+            </h2>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {leads.map((lead) => (
+              <div
+                key={lead.id}
+                className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-bold text-[#1E293B]">
+                      {lead.clientName}
+                    </p>
+                    <span dir="ltr" className="text-xs font-mono font-semibold text-slate-600 tabular-nums">
+                      {lead.clientPhone}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {lead.specialty} · {lead.city}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {lead.description}
+                  </p>
+                </div>
+
+                {onUpdateLeadStatus && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      value={lead.status}
+                      onChange={(e) =>
+                        onUpdateLeadStatus(
+                          lead.id,
+                          e.target.value as 'new' | 'contacted' | 'closed'
+                        )
+                      }
+                      className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#1E293B]"
+                    >
+                      <option value="new">{t.dashboard.leadStatuses.new}</option>
+                      <option value="contacted">{t.dashboard.leadStatuses.contacted}</option>
+                      <option value="closed">{t.dashboard.leadStatuses.closed}</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Portfolio & Réalisations quick management (without public link or sharing controls) */}
       <DashboardPortfolioSection

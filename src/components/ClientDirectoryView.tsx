@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  CheckCircle2,
   Copy,
   Eye,
   FilePlus2,
@@ -9,11 +10,13 @@ import {
   HardHat,
   Images,
   Languages,
+  Loader2,
   LogOut,
   MapPin,
   MessageCircle,
   Paintbrush,
   Phone,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -22,30 +25,28 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
-  AppState,
+  AccountUser,
   CatalogCategory,
   DirectoryArtisan,
+  Language,
   PublicPortfolioData,
 } from '../types';
 import { getTranslations } from '../i18n';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { buildClientCustomQuoteWhatsAppUrl } from '../services/saas';
 import {
-  buildClientCustomQuoteWhatsAppUrl,
-  DIRECTORY_SEED_ARTISANS,
-  getCurrentAccountUser,
-  isSubscriptionActivePro,
-  normalizePhoneDigits,
-} from '../services/saas';
-import {
-  formatPhoneForTel,
-  getProfilePhoto,
-} from '../utils/format';
+  createLeadRequest,
+  fetchDirectoryArtisansFromSupabase,
+} from '../services/supabaseService';
+import { formatPhoneForTel } from '../utils/format';
 import { ArtisanAvatar } from './ArtisanAvatar';
 import { PublicPortfolioView } from './PublicPortfolioView';
 
 type ClientTabId = 'find' | 'portfolio_detail' | 'request_quote';
 
 interface ClientDirectoryViewProps {
-  state: AppState;
+  lang: Language;
+  currentUser: AccountUser;
   onToggleLanguage: () => void;
   onLogout: () => void;
   onNotify: (msg: string) => void;
@@ -58,15 +59,6 @@ const CATEGORIES: CatalogCategory[] = [
   'tiling',
   'masonry',
 ];
-
-function inferCategoryFromSpecialty(specialty: string): CatalogCategory {
-  const s = specialty.toLowerCase();
-  if (s.includes('électr') || s.includes('electr')) return 'electricity';
-  if (s.includes('peint')) return 'painting';
-  if (s.includes('carrel') || s.includes('faïen') || s.includes('marbr')) return 'tiling';
-  if (s.includes('maçon') || s.includes('macon')) return 'masonry';
-  return 'plumbing';
-}
 
 function CraftBadgeIcon({ category }: { category: CatalogCategory }) {
   const cls = 'w-4 h-4 text-[#F97316] shrink-0';
@@ -87,13 +79,13 @@ function CraftBadgeIcon({ category }: { category: CatalogCategory }) {
 }
 
 export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
-  state,
+  lang,
+  currentUser,
   onToggleLanguage,
   onLogout,
   onNotify,
 }) => {
-  const t = getTranslations(state.language);
-  const currentUser = getCurrentAccountUser(state);
+  const t = getTranslations(lang);
 
   const [activeTab, setActiveTab] = useState<ClientTabId>('find');
   const [query, setQuery] = useState('');
@@ -101,6 +93,33 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
   const [cityFilter, setCityFilter] = useState<string>('all');
   const [selectedArtisanId, setSelectedArtisanId] = useState<string | null>(null);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState<Record<string, boolean>>({});
+
+  // Live directory from Supabase
+  const [artisans, setArtisans] = useState<DirectoryArtisan[]>([]);
+  const [dirLoading, setDirLoading] = useState(true);
+  const [dirError, setDirError] = useState<string | null>(null);
+
+  const loadDirectory = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      setDirError(t.auth.supabaseMissingDesc);
+      setDirLoading(false);
+      return;
+    }
+    setDirLoading(true);
+    setDirError(null);
+    try {
+      const rows = await fetchDirectoryArtisansFromSupabase();
+      setArtisans(rows);
+    } catch (err) {
+      setDirError(err instanceof Error ? err.message : t.auth.networkError);
+    } finally {
+      setDirLoading(false);
+    }
+  }, [t.auth.networkError, t.auth.supabaseMissingDesc]);
+
+  useEffect(() => {
+    void loadDirectory();
+  }, [loadDirectory]);
 
   // Request quote form state
   const [formArtisanId, setFormArtisanId] = useState<string>('');
@@ -111,88 +130,12 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
   const [formDesc, setFormDesc] = useState<string>('');
   const [formPhone, setFormPhone] = useState<string>(currentUser.phone || '');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [savedLeadInfo, setSavedLeadInfo] = useState<{
+    id: string;
+    waUrl: string;
+  } | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
-
-  // Build directory automatically from published Artisan accounts + seed artisans
-  const artisans = useMemo<DirectoryArtisan[]>(() => {
-    const list: DirectoryArtisan[] = [];
-    const seenPhones = new Set<string>();
-
-    // 1. Live active artisan profile (published automatically)
-    if (state.profile.businessName.trim()) {
-      const phoneKey = normalizePhoneDigits(state.profile.phone);
-      if (phoneKey) seenPhones.add(phoneKey);
-      list.push({
-        id: 'dir_current_artisan',
-        businessName: state.profile.businessName.trim(),
-        specialty: state.profile.specialty.trim() || t.saas.roleArtisan,
-        category: inferCategoryFromSpecialty(state.profile.specialty),
-        city: state.profile.address.trim() || 'Alger',
-        phone: state.profile.phone.trim(),
-        photo: getProfilePhoto(state.profile),
-        verified: true,
-        items: state.portfolio.map((item) => ({
-          id: item.id,
-          title: item.title,
-          category: item.category,
-          description: item.description,
-          stage: item.stage,
-          imageUrl: item.imageUrl,
-          createdAt: item.createdAt,
-        })),
-      });
-    }
-
-    // 2. Registered SaaS artisan accounts (excluding expired/suspended)
-    for (const u of state.saasUsers) {
-      if (u.role !== 'artisan' || u.status === 'expired') continue;
-      const phoneKey = normalizePhoneDigits(u.phone);
-      if (phoneKey && seenPhones.has(phoneKey)) {
-        // Merge any published items into seed match below or skip duplicate
-        continue;
-      }
-      if (phoneKey) seenPhones.add(phoneKey);
-
-      const seedFallback = DIRECTORY_SEED_ARTISANS.find(
-        (s) =>
-          normalizePhoneDigits(s.phone) === phoneKey ||
-          s.businessName.toLowerCase() === u.name.toLowerCase()
-      );
-      const spec = u.specialty || seedFallback?.specialty || t.saas.roleArtisan;
-      const city =
-        u.city ||
-        seedFallback?.city ||
-        (u.specialtyOrCity.includes('·')
-          ? u.specialtyOrCity.split('·').slice(1).join('·').trim()
-          : u.specialtyOrCity) ||
-        'Alger';
-
-      list.push({
-        id: u.id,
-        businessName: u.name || u.username,
-        specialty: spec,
-        category: inferCategoryFromSpecialty(spec),
-        city,
-        phone: u.phone,
-        photo: u.photo || seedFallback?.photo,
-        verified: isSubscriptionActivePro(u) || Boolean(seedFallback?.verified),
-        items:
-          u.publishedItems && u.publishedItems.length > 0
-            ? u.publishedItems
-            : seedFallback?.items || [],
-      });
-    }
-
-    // 3. Remaining seed directory artisans
-    for (const s of DIRECTORY_SEED_ARTISANS) {
-      const phoneKey = normalizePhoneDigits(s.phone);
-      if (phoneKey && seenPhones.has(phoneKey)) continue;
-      if (phoneKey) seenPhones.add(phoneKey);
-      list.push(s);
-    }
-
-    return list;
-  }, [state.profile, state.portfolio, state.saasUsers, t.saas.roleArtisan]);
 
   const availableCities = useMemo(() => {
     const cities = new Set<string>();
@@ -241,7 +184,7 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
     if (!activePortfolioArtisan) return null;
     return {
       id: activePortfolioArtisan.id,
-      source: 'local',
+      source: 'cloud',
       verified: activePortfolioArtisan.verified,
       artisan: {
         businessName: activePortfolioArtisan.businessName,
@@ -276,9 +219,10 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
     [artisans, formArtisanId]
   );
 
-  const handleSendQuoteForm = (e: React.FormEvent) => {
+  const handleSendQuoteForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSavedLeadInfo(null);
     if (
       !formSpecialty.trim() ||
       !formCity.trim() ||
@@ -288,7 +232,8 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
       setFormError(t.directory.quoteFormValidation);
       return;
     }
-    const url = buildClientCustomQuoteWhatsAppUrl({
+
+    const waUrl = buildClientCustomQuoteWhatsAppUrl({
       artisanName: chosenFormArtisan?.businessName || '',
       artisanPhone: chosenFormArtisan?.phone || '',
       specialty: formSpecialty.trim(),
@@ -296,15 +241,29 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
       description: formDesc.trim(),
       clientPhone: formPhone.trim(),
       clientName: currentUser.name || currentUser.username,
-      lang: state.language,
+      lang,
     });
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+
+    setFormSubmitting(true);
+    try {
+      const saved = await createLeadRequest({
+        artisanId: chosenFormArtisan?.id,
+        artisanName: chosenFormArtisan?.businessName,
+        clientUserId: currentUser.id,
+        clientName: currentUser.name || currentUser.username,
+        clientPhone: formPhone.trim(),
+        specialty: formSpecialty.trim(),
+        city: formCity.trim(),
+        description: formDesc.trim(),
+      });
+      setSavedLeadInfo({ id: saved.id, waUrl });
+      setFormDesc('');
+      onNotify(t.directory.leadSavedToast);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.auth.networkError);
+    } finally {
+      setFormSubmitting(false);
+    }
   };
 
   const handleCopyQuoteSummary = async () => {
@@ -395,7 +354,7 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
               className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Languages className="w-4 h-4 shrink-0" />
-              <span>{state.language === 'fr' ? 'عربي' : 'FR'}</span>
+              <span>{lang === 'fr' ? 'عربي' : 'FR'}</span>
             </button>
             <button
               type="button"
@@ -480,7 +439,26 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
               ))}
             </div>
 
-            {filteredArtisans.length === 0 ? (
+            {dirError && (
+              <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-red-700">
+                <span>{dirError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadDirectory()}
+                  className="min-h-[38px] px-3 rounded-lg bg-white border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{t.admin.refreshBtn}</span>
+                </button>
+              </div>
+            )}
+
+            {dirLoading ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 flex items-center justify-center gap-2 text-sm text-slate-500">
+                <Loader2 className="w-5 h-5 animate-spin text-[#F97316]" />
+                <span>{t.admin.loadingLabel}</span>
+              </div>
+            ) : filteredArtisans.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
                 {t.directory.noResults}
               </div>
@@ -505,6 +483,7 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
                             sizeClass="w-14 h-14"
                             textClass="text-base"
                             className="border border-slate-200 shrink-0"
+                            lazy
                           />
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center justify-between gap-2">
@@ -551,6 +530,8 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
                                       <img
                                         src={item.imageUrl}
                                         alt={item.title}
+                                        loading="lazy"
+                                        decoding="async"
                                         referrerPolicy="no-referrer"
                                         onError={() =>
                                           setBrokenPreviewIds((prev) => ({
@@ -679,7 +660,7 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
 
             <PublicPortfolioView
               data={selectedPublicData}
-              initialLanguage={state.language}
+              initialLanguage={lang}
               embedded
             />
           </div>
@@ -698,10 +679,33 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
                 </p>
               </div>
 
-              <form onSubmit={handleSendQuoteForm} className="p-5 sm:p-6 space-y-4">
+              <form onSubmit={(e) => void handleSendQuoteForm(e)} className="p-5 sm:p-6 space-y-4">
                 {formError && (
                   <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
                     {formError}
+                  </div>
+                )}
+
+                {savedLeadInfo && (
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-2.5">
+                    <div className="flex items-start gap-2 text-emerald-800 text-xs sm:text-sm font-bold">
+                      <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+                      <div>
+                        <p>{t.directory.leadSavedToast}</p>
+                        <p className="text-xs font-mono font-normal text-emerald-700 mt-0.5">
+                          Réf. {savedLeadInfo.id}
+                        </p>
+                      </div>
+                    </div>
+                    <a
+                      href={savedLeadInfo.waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>{t.directory.openWaAfterLead}</span>
+                    </a>
                   </div>
                 )}
 
@@ -792,10 +796,15 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
                 <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
                   <button
                     type="submit"
-                    className="flex-1 min-h-[50px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    disabled={formSubmitting}
+                    className="flex-1 min-h-[50px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Send className="w-4 h-4 shrink-0" />
-                    <span>{t.directory.sendQuoteFormWa}</span>
+                    {formSubmitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    ) : (
+                      <Send className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{t.directory.saveLeadSubmitBtn}</span>
                   </button>
 
                   <button

@@ -7,6 +7,7 @@ interface ArtisanAvatarProps {
   sizeClass?: string;
   textClass?: string;
   className?: string;
+  lazy?: boolean;
 }
 
 export const ArtisanAvatar: React.FC<ArtisanAvatarProps> = ({
@@ -15,6 +16,7 @@ export const ArtisanAvatar: React.FC<ArtisanAvatarProps> = ({
   sizeClass = 'w-9 h-9',
   textClass = 'text-xs',
   className = '',
+  lazy = false,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -37,6 +39,8 @@ export const ArtisanAvatar: React.FC<ArtisanAvatarProps> = ({
         <img
           src={photo}
           alt={name}
+          loading={lazy ? 'lazy' : undefined}
+          decoding={lazy ? 'async' : undefined}
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />

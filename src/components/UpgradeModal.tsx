@@ -4,6 +4,7 @@ import {
   Clock,
   Copy,
   Crown,
+  Loader2,
   Mail,
   MessageCircle,
   ShieldCheck,
@@ -36,9 +37,10 @@ interface UpgradeModalProps {
   reason: UpgradeReason;
   onSubmitPaymentProof: (payload: {
     planDays: PlanDurationDays;
+    amountDzd: number;
     email?: string;
     ccpReference?: string;
-  }) => void;
+  }) => Promise<void> | void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
@@ -66,6 +68,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const [emailInput, setEmailInput] = useState(currentUser.email || '');
   const [ccpRefInput, setCcpRefInput] = useState(currentUser.ccpReference || '');
   const [copiedField, setCopiedField] = useState<'ccp' | 'rip' | 'id' | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const selectedPlan =
     SAAS_ADMIN_PAYMENT_CONFIG.plans.find((p) => p.days === selectedPlanDays) ||
@@ -97,10 +100,12 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     profile.businessName.trim() || currentUser.name || currentUser.username;
   const accountPhone = profile.phone.trim() || currentUser.phone || '';
 
+  const proofRole = currentUser.role === 'artisan' ? 'artisan' : 'particulier';
+
   const proofWaUrl = buildAdminProofWhatsAppUrl({
     userId: currentUser.id,
     username: currentUser.username,
-    role: currentUser.role,
+    role: proofRole,
     name: accountName,
     phone: accountPhone,
     email: emailInput.trim() || undefined,
@@ -113,7 +118,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const proofEmailUrl = buildAdminProofEmailUrl({
     userId: currentUser.id,
     username: currentUser.username,
-    role: currentUser.role,
+    role: proofRole,
     name: accountName,
     phone: accountPhone,
     email: emailInput.trim() || undefined,
@@ -134,13 +139,22 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     }
   };
 
-  const handleDeclareProofSent = () => {
-    onSubmitPaymentProof({
-      planDays: selectedPlan.days,
-      email: emailInput.trim() || undefined,
-      ccpReference: ccpRefInput.trim() || undefined,
-    });
-    onNotify(t.paymentProof.pendingToast);
+  const handleDeclareProofSent = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onSubmitPaymentProof({
+        planDays: selectedPlan.days,
+        amountDzd: selectedPlan.priceDzd,
+        email: emailInput.trim() || undefined,
+        ccpReference: ccpRefInput.trim() || undefined,
+      });
+      onNotify(t.paymentProof.pendingToast);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : t.auth.networkError);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -427,7 +441,6 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                     href={proofWaUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={handleDeclareProofSent}
                     className="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors text-center"
                   >
                     <MessageCircle className="w-4 h-4 shrink-0" />
@@ -436,7 +449,6 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
                   <a
                     href={proofEmailUrl}
-                    onClick={handleDeclareProofSent}
                     className="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#1E293B] hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors text-center"
                   >
                     <Mail className="w-4 h-4 shrink-0" />
@@ -446,10 +458,15 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={handleDeclareProofSent}
-                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  disabled={submitting}
+                  onClick={() => void handleDeclareProofSent()}
+                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-60 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
-                  <Clock className="w-4 h-4 shrink-0" />
+                  {submitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Clock className="w-4 h-4 shrink-0" />
+                  )}
                   <span>{t.paymentProof.confirmSentBtn}</span>
                 </button>
               </div>

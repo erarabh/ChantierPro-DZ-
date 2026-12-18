@@ -8,10 +8,9 @@ import type {
 } from '../types';
 import { formatPhoneForWhatsApp } from '../utils/format';
 
-export const SUPER_ADMIN_CREDENTIALS = {
+export const SUPER_ADMIN_CONTACT = {
   username: 'Rabeh',
   phone: '0554889458',
-  password: 'Algérie16',
 };
 
 export const SAAS_ADMIN_PAYMENT_CONFIG = {
@@ -32,17 +31,12 @@ export function normalizePhoneDigits(phone: string): string {
   return phone.replace(/\D/g, '');
 }
 
-export function isSuperAdminCredentials(
-  username: string,
-  phone: string,
-  password: string
-): boolean {
+export function isSuperAdminIdentity(username: string, phone: string): boolean {
   const cleanUser = username.trim();
   const cleanPhone = normalizePhoneDigits(phone);
   return (
-    cleanUser === SUPER_ADMIN_CREDENTIALS.username &&
-    cleanPhone === SUPER_ADMIN_CREDENTIALS.phone &&
-    password === SUPER_ADMIN_CREDENTIALS.password
+    cleanUser === SUPER_ADMIN_CONTACT.username &&
+    cleanPhone === SUPER_ADMIN_CONTACT.phone
   );
 }
 

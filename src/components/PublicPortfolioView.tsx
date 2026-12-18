@@ -364,6 +364,8 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({
                       <img
                         src={item.imageUrl}
                         alt={item.title}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() =>
                           setBrokenIds((prev) => ({

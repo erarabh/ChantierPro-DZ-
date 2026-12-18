@@ -114,6 +114,7 @@ export interface PortfolioItem {
   description: string;
   stage: PortfolioStage;
   imageUrl: string;
+  storagePath?: string;
   createdAt: string;
   isDemo?: boolean;
   sourceSiteId?: string;
@@ -135,6 +136,7 @@ export interface ArtisanProfile {
 }
 
 export type UserRole = 'artisan' | 'particulier';
+export type AccountRole = UserRole | 'super_admin';
 export type AppSpace = 'artisan' | 'particulier' | 'super_admin';
 export type SubscriptionStatus =
   | 'free_test'
@@ -142,12 +144,13 @@ export type SubscriptionStatus =
   | 'active_pro'
   | 'expired';
 export type PlanDurationDays = 30 | 90 | 365 | 'unlimited';
+export type CcpPaymentStatus = 'pending' | 'approved' | 'rejected';
 
 export interface AccountUser {
   id: string; // e.g. USR-DZ-1001
-  username: string; // Identifiant de connexion (ex: karim, amine)
-  password: string; // Mot de passe MVP
-  role: UserRole;
+  username: string; // Identifiant de connexion (ex: karim, amine, Rabeh)
+  password?: string; // Jamais stocké en clair côté client
+  role: AccountRole;
   name: string;
   specialtyOrCity: string;
   specialty?: string;
@@ -163,6 +166,36 @@ export interface AccountUser {
   expiresAt?: string; // undefined when unlimited
   createdAt: string;
   publishedItems?: PublicPortfolioItem[];
+}
+
+export interface CcpPaymentRequest {
+  id: string;
+  userId: string;
+  username: string;
+  userName?: string;
+  userPhone: string;
+  userEmail?: string;
+  planDays: PlanDurationDays;
+  amountDzd: number;
+  ccpReference?: string;
+  status: CcpPaymentStatus;
+  adminNote?: string;
+  submittedAt: string;
+  reviewedAt?: string;
+}
+
+export interface LeadRequest {
+  id: string;
+  artisanId?: string;
+  artisanName?: string;
+  clientUserId?: string;
+  clientName: string;
+  clientPhone: string;
+  specialty: string;
+  city: string;
+  description: string;
+  status: 'new' | 'contacted' | 'closed';
+  createdAt: string;
 }
 
 export interface DirectoryArtisan {

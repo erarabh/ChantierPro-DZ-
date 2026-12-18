@@ -47,6 +47,7 @@ export const TRANSLATIONS = {
       iosGuideStep2: '2. Faites défiler et choisissez « Sur l’écran d’accueil ».',
       french: 'Français',
       darija: 'Darija DZ',
+      optimizingPhoto: 'Optimisation de la photo...',
     },
     dashboard: {
       greeting: 'Bonjour',
@@ -69,6 +70,12 @@ export const TRANSLATIONS = {
       quotesCount: (n: number) => (n > 1 ? `${n} devis` : `${n} devis`),
       recentQuotes: 'Derniers devis',
       seeAll: 'Tout voir',
+      incomingLeadsTitle: 'Demandes de devis reçues',
+      leadStatuses: {
+        new: 'Nouvelle',
+        contacted: 'Contacté',
+        closed: 'Clôturée',
+      },
     },
     clients: {
       title: 'Clients',
@@ -245,7 +252,7 @@ export const TRANSLATIONS = {
       accountHolder: 'Nom du titulaire du compte',
       accountHolderPlaceholder: 'Si différent du nom commercial',
       avatarLabel: 'Photo de profil ou Logo',
-      avatarHint: 'Recadrage carré auto · max 200×200 px',
+      avatarHint: 'Optimisation auto · max 300 px (WebP/JPEG ≤ 130 Ko)',
       uploadAvatar: 'Choisir ma photo',
       changeAvatar: 'Choisir ma photo',
       removeAvatar: 'Supprimer la photo',
@@ -253,6 +260,7 @@ export const TRANSLATIONS = {
       avatarSuccess: 'Photo de profil enregistrée.',
       avatarRemoved: 'Photo de profil supprimée.',
       avatarError: 'Impossible de traiter cette image.',
+      notAnImageError: 'Fichier non autorisé : veuillez choisir une image (JPG, PNG, WebP...).',
       defaultDeposit: 'Taux d’acompte par défaut (%)',
       dataSection: 'Sauvegarde & données',
       exportJson: 'Exporter / Sauvegarder mes données (JSON)',
@@ -328,14 +336,14 @@ export const TRANSLATIONS = {
         'Débloquez toute la puissance de ChantierPro DZ pour gérer votre activité sereinement au quotidien.',
       benefits: [
         'Devis et factures illimités (PDF A4 & numérotation auto)',
-        'Portfolio illimité (galerie complète Avant/Après + fiche PDF pro)',
+        'Portfolio jusqu’à 12 photos (galerie Avant/Après + fiche PDF pro)',
         'Relances WhatsApp illimitées (Français & Darija DZ + CCP/RIP)',
         'Suivi illimité des chantiers, photos et bénéfices matériaux',
         'Sauvegarde & synchronisation sécurisée (SaaS)',
       ],
       portfolioLimitTitle: 'Limite du Portfolio atteinte (Version Test)',
       portfolioLimitSubtitle: (limit: number) =>
-        `La Version Test est limitée à ${limit} réalisations personnelles (hors exemples de démo). Passez à la Version Pro / SaaS pour débloquer un portfolio illimité, la galerie Avant/Après complète et la fiche PDF professionnelle.`,
+        `La Version Test est limitée à ${limit} photos portfolio (hors exemples de démo). Passez à la Version Pro / SaaS pour débloquer jusqu’à 12 photos, la galerie Avant/Après complète et la fiche PDF professionnelle.`,
       whatsappCta: 'Demander l’activation Pro sur WhatsApp',
       later: 'Plus tard',
       note: 'Activation rapide par WhatsApp · Accompagnement en français et arabe.',
@@ -356,14 +364,20 @@ export const TRANSLATIONS = {
       editTitle: 'Modifier la réalisation',
       demoTag: 'Exemple démo',
       limitBanner: (used: number, limit: number) =>
-        `Version Test : ${used} / ${limit} réalisations perso (Pro / SaaS : illimité)`,
+        `Test : ${used} / ${limit} photos (Pro : 12 photos)`,
+      proLimitBanner: (used: number, limit: number) =>
+        `Actif / Pro : ${used} / ${limit} photos`,
+      photoCounter: (used: number, limit: number) =>
+        `${used} / ${limit} photos`,
+      proLimitReached: (limit: number) =>
+        `Limite atteinte (${limit} / ${limit} photos). Supprimez une réalisation pour en ajouter une nouvelle.`,
       fieldTitle: 'Titre du projet',
       fieldTitlePlaceholder: 'Ex : Pose carrelage salon 45m² - Hydra',
       fieldCategory: 'Catégorie métier',
       fieldStage: 'Étiquette',
       fieldDescription: 'Courte description',
       fieldDescPlaceholder: 'Travaux réalisés, matériaux utilisés, surface...',
-      fieldPhoto: 'Photo du chantier (< 250 Ko auto)',
+      fieldPhoto: 'Photo du chantier (max 1080 px · WebP/JPEG ≤ 130 Ko)',
       pickPhoto: 'Choisir une photo',
       stages: {
         finished: 'Réalisé',
@@ -430,6 +444,15 @@ export const TRANSLATIONS = {
       loggedOutToast: 'Vous êtes déconnecté.',
       welcomeBack: (name: string) => `Bienvenue, ${name} !`,
       accountCreated: 'Compte créé avec succès.',
+      networkError: 'Erreur réseau ou Supabase indisponible. Veuillez réessayer.',
+      supabaseMissingTitle: 'Configuration Supabase requise',
+      supabaseMissingDesc:
+        'Ajoutez VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans vos variables d’environnement et exécutez le script /supabase/schema.sql.',
+      adminSetupTitle: 'Initialisation du compte Super Admin',
+      adminSetupDesc: (username: string, phone: string) =>
+        `Aucun compte Super Admin n’existe encore dans Supabase. Définissez le mot de passe initial pour ${username} (${phone}).`,
+      adminSetupMinLength: 'Le mot de passe doit contenir au moins 6 caractères.',
+      adminSetupSubmit: 'Créer le Super Admin',
     },
     saas: {
       roleLabel: 'Profil actif',
@@ -485,6 +508,9 @@ export const TRANSLATIONS = {
       copyQuoteSummary: 'Copier le récapitulatif',
       quoteFormValidation: 'Veuillez renseigner le métier, la ville, le besoin et votre téléphone.',
       selectAnotherArtisan: 'Changer d’artisan',
+      saveLeadSubmitBtn: 'Envoyer la demande de devis',
+      leadSavedToast: 'Demande de devis enregistrée et transmise.',
+      openWaAfterLead: 'Poursuivre aussi sur WhatsApp',
     },
     paymentProof: {
       planSectionTitle: '1. Choisissez votre durée Pro / SaaS',
@@ -517,7 +543,7 @@ export const TRANSLATIONS = {
         'Votre preuve CCP / BaridiMob est enregistrée (Statut : En attente CCP). Le Super Admin activera votre accès après contrôle.',
       pendingToast: 'Statut mis à jour : En attente CCP.',
       activeTitle: 'Votre compte Pro / SaaS est actif !',
-      activeDesc: 'Tous les devis, factures, chantiers et réalisations portfolio sont débloqués en illimité.',
+      activeDesc: 'Devis, factures et chantiers illimités, et jusqu’à 12 photos dans votre portfolio.',
     },
     admin: {
       buttonTitle: 'Dashboard Super Admin',
@@ -556,6 +582,17 @@ export const TRANSLATIONS = {
       unlimitedLabel: 'Illimité',
       proofSubmittedLabel: 'Preuve le',
       noUsersFound: 'Aucun utilisateur trouvé.',
+      refreshBtn: 'Actualiser',
+      loadingLabel: 'Chargement des données Supabase...',
+      ccpRequestsTitle: 'Demandes CCP / BaridiMob (ccp_payments)',
+      ccpRequestsSubtitle: 'Validez les reçus reçus pour activer 30 / 90 / 365 jours ou illimité.',
+      pendingBadge: 'En attente',
+      noCcpRequests: 'Aucune demande de paiement CCP enregistrée.',
+      paymentApproved: 'Validé',
+      paymentRejected: 'Refusé',
+      approveAndActivateBtn: 'Valider & Activer',
+      rejectBtn: 'Refuser',
+      rejectedToast: (name: string) => `Demande CCP de ${name} refusée.`,
     },
   },
   ar: {
@@ -604,6 +641,7 @@ export const TRANSLATIONS = {
       iosGuideStep2: '2. مرر للأسفل واختر « إضافة إلى الشاشة الرئيسية ».',
       french: 'الفرنسية',
       darija: 'الدارجة الجزائرية',
+      optimizingPhoto: 'جاري تحسين الصورة...',
     },
     dashboard: {
       greeting: 'مرحباً',
@@ -626,6 +664,12 @@ export const TRANSLATIONS = {
       quotesCount: (n: number) => `${n} كشف`,
       recentQuotes: 'آخر الكشوفات',
       seeAll: 'عرض الكل',
+      incomingLeadsTitle: 'طلبات الكشف المستلمة',
+      leadStatuses: {
+        new: 'جديد',
+        contacted: 'تم التواصل',
+        closed: 'مغلق',
+      },
     },
     clients: {
       title: 'الزبائن',
@@ -802,7 +846,7 @@ export const TRANSLATIONS = {
       accountHolder: 'اسم صاحب الحساب',
       accountHolderPlaceholder: 'إذا كان مختلفاً عن الاسم التجاري',
       avatarLabel: 'الصورة الشخصية أو الشعار',
-      avatarHint: 'قص مربع تلقائي · حد أقصى 200×200 بكسل',
+      avatarHint: 'تحسين تلقائي · حد أقصى 300 بكسل (WebP/JPEG ≤ 130 ك.ب)',
       uploadAvatar: 'اختيار صورتي',
       changeAvatar: 'اختيار صورتي',
       removeAvatar: 'حذف الصورة',
@@ -810,6 +854,7 @@ export const TRANSLATIONS = {
       avatarSuccess: 'تم حفظ الصورة الشخصية.',
       avatarRemoved: 'تم حذف الصورة الشخصية.',
       avatarError: 'تعذر معالجة هذه الصورة.',
+      notAnImageError: 'ملف غير مدعوم: يرجى اختيار صورة فقط (JPG, PNG, WebP...).',
       defaultDeposit: 'نسبة العربون الافتراضية (%)',
       dataSection: 'النسخ الاحتياطي والبيانات',
       exportJson: 'تصدير / حفظ بياناتي (JSON)',
@@ -885,14 +930,14 @@ export const TRANSLATIONS = {
         'استفد من كامل مزايا ChantierPro DZ لتسيير نشاطك بكل راحة واحترافية.',
       benefits: [
         'كشوفات وفواتير غير محدودة (PDF A4 وترقيم تلقائي)',
-        'معرض أعمال غير محدود (صور قبل/بعد كاملة + بطاقة PDF مهنية)',
+        'معرض أعمال يصل إلى 12 صورة (صور قبل/بعد + بطاقة PDF مهنية)',
         'تذكيرات واتساب غير محدودة (بالفرنسية والدارجة + CCP/RIP)',
         'متابعة غير محدودة للورشات والصور وأرباح المواد',
         'نسخ احتياطي ومزامنة سحابية آمنة (SaaS)',
       ],
       portfolioLimitTitle: 'بلغت حد معرض الأعمال (النسخة التجريبية)',
       portfolioLimitSubtitle: (limit: number) =>
-        `النسخة التجريبية محدودة بـ ${limit} إنجازات شخصية (خارج أمثلة التجربة). قم بالترقية إلى Pro / SaaS لفتح معرض أعمال غير محدود وبطاقة PDF مهنية.`,
+        `النسخة التجريبية محدودة بـ ${limit} صور في معرض الأعمال (خارج أمثلة التجربة). قم بالترقية إلى Pro / SaaS لفتح ما يصل إلى 12 صورة وبطاقة PDF مهنية.`,
       whatsappCta: 'طلب تفعيل Pro عبر واتساب',
       later: 'لاحقاً',
       note: 'تفعيل سريع عبر واتساب · مرافقة بالفرنسية والعربية.',
@@ -913,14 +958,20 @@ export const TRANSLATIONS = {
       editTitle: 'تعديل الإنجاز',
       demoTag: 'مثال تجريبي',
       limitBanner: (used: number, limit: number) =>
-        `النسخة التجريبية: ${used} / ${limit} إنجازات شخصية (Pro / SaaS: غير محدود)`,
+        `تجريبي: ${used} / ${limit} صور (Pro: 12 صورة)`,
+      proLimitBanner: (used: number, limit: number) =>
+        `مفعّل / Pro: ${used} / ${limit} صورة`,
+      photoCounter: (used: number, limit: number) =>
+        `${used} / ${limit} صورة`,
+      proLimitReached: (limit: number) =>
+        `تم بلوغ الحد الأقصى (${limit} / ${limit} صورة). احذف إنجازاً لإضافة صورة جديدة.`,
       fieldTitle: 'عنوان المشروع',
       fieldTitlePlaceholder: 'مثال: تركيب بلاط صالون 45 م² - حيدرة',
       fieldCategory: 'التخصص',
       fieldStage: 'الوسم',
       fieldDescription: 'وصف قصير',
       fieldDescPlaceholder: 'الأشغال المنجزة، المواد المستعملة...',
-      fieldPhoto: 'صورة الإنجاز (ضغط تلقائي < 250 ك.ب)',
+      fieldPhoto: 'صورة الإنجاز (حد أقصى 1080 بكسل · WebP/JPEG ≤ 130 ك.ب)',
       pickPhoto: 'اختيار صورة',
       stages: {
         finished: 'منجز',
@@ -987,6 +1038,15 @@ export const TRANSLATIONS = {
       loggedOutToast: 'تم تسجيل الخروج.',
       welcomeBack: (name: string) => `مرحباً بك، ${name}!`,
       accountCreated: 'تم إنشاء الحساب بنجاح.',
+      networkError: 'خطأ في الاتصال بخادم Supabase. يرجى المحاولة لاحقاً.',
+      supabaseMissingTitle: 'إعداد Supabase مطلوب',
+      supabaseMissingDesc:
+        'أضف متغيرات VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY ونفّذ ملف /supabase/schema.sql.',
+      adminSetupTitle: 'تهيئة حساب المشرف العام لأول مرة',
+      adminSetupDesc: (username: string, phone: string) =>
+        `لا يوجد حساب مشرف عام في Supabase بعد. عيّن كلمة المرور الأولية لـ ${username} (${phone}).`,
+      adminSetupMinLength: 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.',
+      adminSetupSubmit: 'إنشاء حساب المشرف',
     },
     saas: {
       roleLabel: 'الحساب النشط',
@@ -1042,6 +1102,9 @@ export const TRANSLATIONS = {
       copyQuoteSummary: 'نسخ الملخص',
       quoteFormValidation: 'يرجى ملء التخصص، المدينة، الوصف ورقم هاتفك.',
       selectAnotherArtisan: 'تغيير الحرفي',
+      saveLeadSubmitBtn: 'إرسال طلب كشف الأسعار',
+      leadSavedToast: 'تم حفظ طلب كشف الأسعار بنجاح.',
+      openWaAfterLead: 'متابعة المحادثة عبر واتساب',
     },
     paymentProof: {
       planSectionTitle: '1. اختر مدة اشتراك Pro / SaaS',
@@ -1074,7 +1137,7 @@ export const TRANSLATIONS = {
         'تم تسجيل طلبك (الحالة: قيد المراجعة CCP). سيقوم المشرف العام بتفعيل حسابك بعد مراجعة الوصل.',
       pendingToast: 'تم تحديث الحالة: قيد المراجعة CCP.',
       activeTitle: 'حسابك Pro / SaaS مفعّل الآن!',
-      activeDesc: 'جميع الكشوفات والفواتير والورشات ومعرض الأعمال مفتوحة بلا حدود.',
+      activeDesc: 'كشوفات وفواتير وورشات غير محدودة، وما يصل إلى 12 صورة في معرض أعمالك.',
     },
     admin: {
       buttonTitle: 'لوحة المشرف العام',
@@ -1113,6 +1176,17 @@ export const TRANSLATIONS = {
       unlimitedLabel: 'غير محدود',
       proofSubmittedLabel: 'الإثبات بتاريخ',
       noUsersFound: 'لم يتم العثور على أي مستخدم.',
+      refreshBtn: 'تحديث',
+      loadingLabel: 'جاري تحميل بيانات Supabase...',
+      ccpRequestsTitle: 'طلبات الدفع CCP / بريدي موب',
+      ccpRequestsSubtitle: 'راجع الإثباتات وفعّل الحساب لمدة 30 / 90 / 365 يوماً أو غير محدود.',
+      pendingBadge: 'قيد الانتظار',
+      noCcpRequests: 'لا توجد طلبات دفع CCP حالياً.',
+      paymentApproved: 'مقبول',
+      paymentRejected: 'مرفوض',
+      approveAndActivateBtn: 'تأكيد وتفعيل',
+      rejectBtn: 'رفض',
+      rejectedToast: (name: string) => `تم رفض طلب ${name}.`,
     },
   },
 } as const;

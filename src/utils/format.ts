@@ -1,4 +1,12 @@
 import type { ArtisanProfile, Client, Language, Quote, WhatsAppLang } from '../types';
+import {
+  AVATAR_MAX_SIZE,
+  AVATAR_QUALITY,
+  compressImage,
+  DEFAULT_MAX_IMAGE_BYTES,
+  PORTFOLIO_MAX_SIZE,
+  PORTFOLIO_QUALITY,
+} from './imageCompression';
 
 export function generateId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -215,37 +223,23 @@ export function nextDocumentNumber(existingNumbers: string[], prefix: 'DEV' | 'F
   return `${prefix}-${year}-${String(max + 1).padStart(3, '0')}`;
 }
 
-export async function compressImageToDataUrl(file: File, maxDim = 900, quality = 0.72): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format image invalide.'));
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > height && width > maxDim) {
-          height = Math.round((height * maxDim) / width);
-          width = maxDim;
-        } else if (height > maxDim) {
-          width = Math.round((width * maxDim) / height);
-          height = maxDim;
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas indisponible.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
+export {
+  AVATAR_MAX_SIZE,
+  AVATAR_QUALITY,
+  compressImage,
+  DEFAULT_MAX_IMAGE_BYTES,
+  InvalidImageFileError,
+  isValidImageFile,
+  PORTFOLIO_MAX_SIZE,
+  PORTFOLIO_QUALITY,
+} from './imageCompression';
+
+export async function compressImageToDataUrl(
+  file: File,
+  maxDim = PORTFOLIO_MAX_SIZE,
+  quality = PORTFOLIO_QUALITY
+): Promise<string> {
+  return compressImage(file, maxDim, quality, DEFAULT_MAX_IMAGE_BYTES);
 }
 
 export function isQuoteOverdue(quote: Quote, remaining: number): boolean {
@@ -330,26 +324,6 @@ export function buildShoppingListWhatsAppUrl(
     : `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
-function dataUrlByteSize(dataUrl: string): number {
-  const commaIdx = dataUrl.indexOf(',');
-  if (commaIdx === -1) return dataUrl.length;
-  const base64 = dataUrl.slice(commaIdx + 1);
-  return Math.floor((base64.length * 3) / 4);
-}
-
-function loadImageFromFile(file: File): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format image invalide.'));
-      img.onload = () => resolve(img);
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 export function getProfilePhoto(profile: ArtisanProfile): string | undefined {
   return profile.photo || profile.avatarDataUrl || undefined;
@@ -368,75 +342,23 @@ export function getArtisanInitials(name: string): string {
 }
 
 /**
- * Center-crops to a square (max 200x200px) and compresses to lightweight JPEG (~0.75).
+ * Resizes proportionally (longest side max 300px) and compresses to WebP/JPEG (~0.80, <= 130 Ko).
  */
 export async function compressSquareAvatarToDataUrl(
   file: File,
-  maxBytes = 145 * 1024
+  maxBytes = DEFAULT_MAX_IMAGE_BYTES
 ): Promise<string> {
-  const img = await loadImageFromFile(file);
-  const side = Math.min(img.width, img.height);
-  const sx = Math.floor((img.width - side) / 2);
-  const sy = Math.floor((img.height - side) / 2);
-
-  for (const dim of [200, 160]) {
-    const canvas = document.createElement('canvas');
-    canvas.width = dim;
-    canvas.height = dim;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas indisponible.');
-    ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
-
-    for (const quality of [0.75, 0.62, 0.48]) {
-      const url = canvas.toDataURL('image/jpeg', quality);
-      if (dataUrlByteSize(url) <= maxBytes) {
-        return url;
-      }
-    }
-  }
-  const fallbackCanvas = document.createElement('canvas');
-  fallbackCanvas.width = 160;
-  fallbackCanvas.height = 160;
-  const ctx = fallbackCanvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas indisponible.');
-  ctx.drawImage(img, sx, sy, side, side, 0, 0, 160, 160);
-  return fallbackCanvas.toDataURL('image/jpeg', 0.45);
+  return compressImage(file, AVATAR_MAX_SIZE, AVATAR_QUALITY, maxBytes);
 }
 
 /**
- * Resizes proportionally and compresses under maxBytes (default < 250 Ko).
+ * Resizes proportionally (longest side max 1080px) and compresses to WebP/JPEG (~0.78, <= 130 Ko).
  */
 export async function compressPortfolioImageToDataUrl(
   file: File,
-  maxBytes = 240 * 1024
+  maxBytes = DEFAULT_MAX_IMAGE_BYTES
 ): Promise<string> {
-  const img = await loadImageFromFile(file);
-
-  for (const maxDim of [960, 760, 600]) {
-    let width = img.width;
-    let height = img.height;
-    if (width > height && width > maxDim) {
-      height = Math.round((height * maxDim) / width);
-      width = maxDim;
-    } else if (height > maxDim) {
-      width = Math.round((width * maxDim) / height);
-      height = maxDim;
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas indisponible.');
-    ctx.drawImage(img, 0, 0, width, height);
-
-    for (const quality of [0.8, 0.68, 0.54, 0.42]) {
-      const url = canvas.toDataURL('image/jpeg', quality);
-      if (dataUrlByteSize(url) <= maxBytes) {
-        return url;
-      }
-    }
-  }
-  return compressImageToDataUrl(file, 520, 0.45);
+  return compressImage(file, PORTFOLIO_MAX_SIZE, PORTFOLIO_QUALITY, maxBytes);
 }
 
 export function buildPortfolioShareMessage(

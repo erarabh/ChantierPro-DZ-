@@ -1,0 +1,1022 @@
+import { getSupabaseClient, isSupabaseConfigured, SUPABASE_PORTFOLIO_BUCKET } from '../lib/supabase';
+import type {
+  AccountRole,
+  AccountUser,
+  AppState,
+  ArtisanProfile,
+  CatalogCategory,
+  CatalogItem,
+  CcpPaymentRequest,
+  CcpPaymentStatus,
+  Client,
+  DirectoryArtisan,
+  Language,
+  LeadRequest,
+  Payment,
+  PlanDurationDays,
+  PortfolioItem,
+  PortfolioStage,
+  PublicPortfolioData,
+  PublicPortfolioItem,
+  Quote,
+  Site,
+  SubscriptionStatus,
+  UserRole,
+  WhatsAppLang,
+} from '../types';
+import { formatTodayISO, getProfilePhoto } from '../utils/format';
+import {
+  dataUrlToBlob,
+  InvalidImageFileError,
+  STORAGE_MAX_IMAGE_BYTES,
+} from '../utils/imageCompression';
+import {
+  addDaysToIsoDate,
+  generateSaasUserId,
+  isSubscriptionActivePro,
+  normalizePhoneDigits,
+  SUPER_ADMIN_CONTACT,
+} from './saas';
+
+const VALID_CATEGORIES = new Set<CatalogCategory>([
+  'plumbing',
+  'electricity',
+  'painting',
+  'tiling',
+  'masonry',
+]);
+const VALID_STAGES = new Set<PortfolioStage>(['finished', 'before', 'after']);
+
+function parsePlanDays(raw: unknown): PlanDurationDays | undefined {
+  if (raw === 'unlimited') return 'unlimited';
+  const num = Number(raw);
+  if (num === 30 || num === 90 || num === 365) return num;
+  return undefined;
+}
+
+function serializePlanDays(days?: PlanDurationDays): string | null {
+  if (!days) return null;
+  return String(days);
+}
+
+function inferCategoryFromSpecialty(specialty: string): CatalogCategory {
+  const s = (specialty || '').toLowerCase();
+  if (s.includes('électr') || s.includes('electr')) return 'electricity';
+  if (s.includes('peint')) return 'painting';
+  if (s.includes('carrel') || s.includes('faïen') || s.includes('marbr')) return 'tiling';
+  if (s.includes('maçon') || s.includes('macon')) return 'masonry';
+  return 'plumbing';
+}
+
+function isSafeDisplayUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://') || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  if (
+    trimmed.startsWith('data:image/webp') ||
+    trimmed.startsWith('data:image/jpeg') ||
+    trimmed.startsWith('data:image/png')
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+// ============================================================
+// Salted SHA-256 password hashing (Web Crypto API)
+// ============================================================
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const saltBytes = new Uint8Array(16);
+  crypto.getRandomValues(saltBytes);
+  const salt = bytesToHex(saltBytes);
+  const data = new TextEncoder().encode(`${salt}:${password}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return `sha256$${salt}$${bytesToHex(new Uint8Array(digest))}`;
+}
+
+async function verifyPasswordHash(password: string, stored: string): Promise<boolean> {
+  if (!stored || !password) return false;
+  if (stored.startsWith('sha256$')) {
+    const parts = stored.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    const data = new TextEncoder().encode(`${salt}:${password}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    const actualHex = bytesToHex(new Uint8Array(digest));
+    return timingSafeEqualStr(actualHex, expectedHex);
+  }
+  return false;
+}
+
+// ============================================================
+// Row mappers (explicit safe column projections, never exposing password_hash)
+// ============================================================
+interface AppUserRow {
+  id: string;
+  username: string;
+  phone: string;
+  phone_digits?: string;
+  password_hash?: string;
+  role: AccountRole;
+  name: string;
+  specialty?: string | null;
+  city?: string | null;
+  email?: string | null;
+  photo_url?: string | null;
+  subscription_status: SubscriptionStatus;
+  plan_days?: string | null;
+  ccp_reference?: string | null;
+  proof_submitted_at?: string | null;
+  activated_at?: string | null;
+  expires_at?: string | null;
+  created_at?: string | null;
+}
+
+const PUBLIC_USER_COLUMNS =
+  'id, username, phone, role, name, specialty, city, email, photo_url, subscription_status, plan_days, ccp_reference, proof_submitted_at, activated_at, expires_at, created_at';
+
+function mapAppUserRow(row: AppUserRow): AccountUser {
+  const specialty = row.specialty?.trim() || undefined;
+  const city = row.city?.trim() || undefined;
+  return {
+    id: row.id,
+    username: row.username,
+    role: row.role,
+    name: row.name || row.username,
+    specialty,
+    city,
+    specialtyOrCity: [specialty, city].filter(Boolean).join(' · '),
+    phone: row.phone,
+    email: row.email || undefined,
+    photo: isSafeDisplayUrl(row.photo_url),
+    status: row.subscription_status || 'free_test',
+    planDays: parsePlanDays(row.plan_days),
+    ccpReference: row.ccp_reference || undefined,
+    proofSubmittedAt: row.proof_submitted_at || undefined,
+    activatedAt: row.activated_at || undefined,
+    expiresAt: row.expires_at || undefined,
+    createdAt: (row.created_at || formatTodayISO()).slice(0, 10),
+  };
+}
+
+interface PortfolioItemRow {
+  id: string;
+  artisan_id: string;
+  title: string;
+  category: string;
+  description: string | null;
+  stage: string;
+  image_url: string;
+  storage_path?: string | null;
+  source_site_id?: string | null;
+  created_at?: string | null;
+}
+
+function mapPortfolioItemRow(row: PortfolioItemRow): PortfolioItem {
+  return {
+    id: row.id,
+    title: row.title,
+    category: VALID_CATEGORIES.has(row.category as CatalogCategory)
+      ? (row.category as CatalogCategory)
+      : 'plumbing',
+    description: row.description || '',
+    stage: VALID_STAGES.has(row.stage as PortfolioStage)
+      ? (row.stage as PortfolioStage)
+      : 'finished',
+    imageUrl: isSafeDisplayUrl(row.image_url) || '',
+    storagePath: row.storage_path || undefined,
+    sourceSiteId: row.source_site_id || undefined,
+    createdAt: (row.created_at || formatTodayISO()).slice(0, 10),
+    isDemo: false,
+  };
+}
+
+interface CcpPaymentRow {
+  id: string;
+  user_id: string;
+  username: string;
+  user_name?: string | null;
+  user_phone: string;
+  user_email?: string | null;
+  plan_days: string;
+  amount_dzd: number;
+  ccp_reference?: string | null;
+  status: CcpPaymentStatus;
+  admin_note?: string | null;
+  submitted_at?: string | null;
+  reviewed_at?: string | null;
+}
+
+function mapCcpPaymentRow(row: CcpPaymentRow): CcpPaymentRequest {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    username: row.username,
+    userName: row.user_name || undefined,
+    userPhone: row.user_phone,
+    userEmail: row.user_email || undefined,
+    planDays: parsePlanDays(row.plan_days) || 30,
+    amountDzd: Number(row.amount_dzd) || 0,
+    ccpReference: row.ccp_reference || undefined,
+    status: row.status || 'pending',
+    adminNote: row.admin_note || undefined,
+    submittedAt: (row.submitted_at || formatTodayISO()).slice(0, 10),
+    reviewedAt: row.reviewed_at ? row.reviewed_at.slice(0, 10) : undefined,
+  };
+}
+
+interface LeadRequestRow {
+  id: string;
+  artisan_id?: string | null;
+  artisan_name?: string | null;
+  client_user_id?: string | null;
+  client_name: string;
+  client_phone: string;
+  specialty: string;
+  city: string;
+  description: string;
+  status: 'new' | 'contacted' | 'closed';
+  created_at?: string | null;
+}
+
+function mapLeadRequestRow(row: LeadRequestRow): LeadRequest {
+  return {
+    id: row.id,
+    artisanId: row.artisan_id || undefined,
+    artisanName: row.artisan_name || undefined,
+    clientUserId: row.client_user_id || undefined,
+    clientName: row.client_name,
+    clientPhone: row.client_phone,
+    specialty: row.specialty,
+    city: row.city,
+    description: row.description,
+    status: row.status || 'new',
+    createdAt: (row.created_at || formatTodayISO()).slice(0, 10),
+  };
+}
+
+// ============================================================
+// Auth against public.app_users
+// ============================================================
+export class AuthServiceError extends Error {
+  code: 'not_configured' | 'invalid_credentials' | 'duplicate' | 'network' | 'setup_needed';
+  constructor(
+    code: 'not_configured' | 'invalid_credentials' | 'duplicate' | 'network' | 'setup_needed',
+    message: string
+  ) {
+    super(message);
+    this.name = 'AuthServiceError';
+    this.code = code;
+  }
+}
+
+export async function loginWithSupabase(
+  username: string,
+  phone: string,
+  password: string
+): Promise<AccountUser> {
+  if (!isSupabaseConfigured) {
+    throw new AuthServiceError(
+      'not_configured',
+      'Supabase non configuré (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).'
+    );
+  }
+  const client = getSupabaseClient();
+  const cleanUser = username.trim();
+  const phoneDigits = normalizePhoneDigits(phone);
+
+  if (!cleanUser || !phoneDigits || !password) {
+    throw new AuthServiceError('invalid_credentials', 'Champs requis manquants.');
+  }
+
+  const { data, error } = await client
+    .from('app_users')
+    .select(`${PUBLIC_USER_COLUMNS}, password_hash`)
+    .ilike('username', cleanUser)
+    .eq('phone_digits', phoneDigits)
+    .maybeSingle();
+
+  if (error) {
+    throw new AuthServiceError('network', error.message || 'Erreur de connexion Supabase.');
+  }
+
+  if (!data) {
+    // Allow one-time Super Admin bootstrap only when no super_admin row exists yet
+    const matchesAdminIdentity =
+      cleanUser === SUPER_ADMIN_CONTACT.username &&
+      phoneDigits === SUPER_ADMIN_CONTACT.phone;
+    if (matchesAdminIdentity) {
+      const { count } = await client
+        .from('app_users')
+        .select('id', { count: 'exact', head: true })
+        .eq('role', 'super_admin');
+      if ((count ?? 0) === 0) {
+        throw new AuthServiceError(
+          'setup_needed',
+          'Aucun compte Super Admin trouvé. Créez le mot de passe initial ci-dessous.'
+        );
+      }
+    }
+    throw new AuthServiceError('invalid_credentials', 'Identifiants invalides.');
+  }
+
+  const row = data as AppUserRow;
+  const ok = await verifyPasswordHash(password, row.password_hash || '');
+  if (!ok) {
+    throw new AuthServiceError('invalid_credentials', 'Identifiants invalides.');
+  }
+
+  return mapAppUserRow(row);
+}
+
+export async function claimInitialSuperAdmin(password: string): Promise<AccountUser> {
+  const client = getSupabaseClient();
+  if (!password || password.length < 6) {
+    throw new AuthServiceError(
+      'invalid_credentials',
+      'Choisissez un mot de passe d’au moins 6 caractères.'
+    );
+  }
+  const { count, error: countErr } = await client
+    .from('app_users')
+    .select('id', { count: 'exact', head: true })
+    .eq('role', 'super_admin');
+  if (countErr) {
+    throw new AuthServiceError('network', countErr.message);
+  }
+  if ((count ?? 0) > 0) {
+    throw new AuthServiceError(
+      'duplicate',
+      'Le compte Super Admin est déjà initialisé.'
+    );
+  }
+
+  const passwordHash = await hashPassword(password);
+  const { data, error } = await client
+    .from('app_users')
+    .insert({
+      id: 'SA-DZ-0001',
+      username: SUPER_ADMIN_CONTACT.username,
+      phone: '0554 88 94 58',
+      phone_digits: SUPER_ADMIN_CONTACT.phone,
+      password_hash: passwordHash,
+      role: 'super_admin',
+      name: 'Rabeh (Super Admin)',
+      subscription_status: 'active_pro',
+    })
+    .select(PUBLIC_USER_COLUMNS)
+    .single();
+
+  if (error || !data) {
+    throw new AuthServiceError('network', error?.message || 'Erreur lors de la création.');
+  }
+  return mapAppUserRow(data as AppUserRow);
+}
+
+export async function registerWithSupabase(params: {
+  username: string;
+  phone: string;
+  password: string;
+  role: UserRole;
+  specialty?: string;
+  city?: string;
+}): Promise<AccountUser> {
+  if (!isSupabaseConfigured) {
+    throw new AuthServiceError(
+      'not_configured',
+      'Supabase non configuré (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).'
+    );
+  }
+  const client = getSupabaseClient();
+  const cleanUser = params.username.trim();
+  const phoneDigits = normalizePhoneDigits(params.phone);
+
+  if (!cleanUser || !phoneDigits || !params.password) {
+    throw new AuthServiceError('invalid_credentials', 'Champs requis manquants.');
+  }
+  if (
+    cleanUser.toLowerCase() === SUPER_ADMIN_CONTACT.username.toLowerCase() ||
+    phoneDigits === SUPER_ADMIN_CONTACT.phone
+  ) {
+    throw new AuthServiceError('duplicate', 'Identifiant ou téléphone réservé.');
+  }
+
+  const { data: existing, error: lookupErr } = await client
+    .from('app_users')
+    .select('id')
+    .or(`username.ilike.${cleanUser.replace(/[%,()]/g, '')},phone_digits.eq.${phoneDigits}`)
+    .limit(1);
+
+  if (lookupErr) {
+    throw new AuthServiceError('network', lookupErr.message);
+  }
+  if (existing && existing.length > 0) {
+    throw new AuthServiceError('duplicate', 'Cet identifiant ou téléphone existe déjà.');
+  }
+
+  const id = generateSaasUserId();
+  const passwordHash = await hashPassword(params.password);
+  const cleanSpecialty = params.role === 'artisan' ? params.specialty?.trim() || null : null;
+  const cleanCity = params.city?.trim() || null;
+
+  const { data, error } = await client
+    .from('app_users')
+    .insert({
+      id,
+      username: cleanUser,
+      phone: params.phone.trim(),
+      phone_digits: phoneDigits,
+      password_hash: passwordHash,
+      role: params.role,
+      name: cleanUser,
+      specialty: cleanSpecialty,
+      city: cleanCity,
+      subscription_status: 'free_test',
+    })
+    .select(PUBLIC_USER_COLUMNS)
+    .single();
+
+  if (error || !data) {
+    if (error?.code === '23505') {
+      throw new AuthServiceError('duplicate', 'Cet identifiant ou téléphone existe déjà.');
+    }
+    throw new AuthServiceError('network', error?.message || 'Inscription impossible.');
+  }
+
+  if (params.role === 'artisan') {
+    await client.from('artisan_workspaces').upsert({
+      artisan_id: id,
+      workspace_data: {
+        profile: {
+          businessName: cleanUser,
+          specialty: cleanSpecialty || '',
+          phone: params.phone.trim(),
+          address: cleanCity || '',
+          showAvatarOnPdf: true,
+          defaultDepositPercent: 40,
+        },
+        clients: [],
+        quotes: [],
+        sites: [],
+        payments: [],
+        userQuotesCreated: 0,
+      },
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  return mapAppUserRow(data as AppUserRow);
+}
+
+// ============================================================
+// Super Admin: app_users & ccp_payments
+// ============================================================
+export async function fetchAllAppUsers(): Promise<AccountUser[]> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('app_users')
+    .select(PUBLIC_USER_COLUMNS)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data || []).map((row) => mapAppUserRow(row as AppUserRow));
+}
+
+export async function fetchAllCcpPayments(): Promise<CcpPaymentRequest[]> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('ccp_payments')
+    .select('*')
+    .order('submitted_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data || []).map((row) => mapCcpPaymentRow(row as CcpPaymentRow));
+}
+
+export async function submitCcpPaymentProof(params: {
+  user: AccountUser;
+  planDays: PlanDurationDays;
+  amountDzd: number;
+  email?: string;
+  ccpReference?: string;
+}): Promise<{ payment: CcpPaymentRequest; user: AccountUser }> {
+  const client = getSupabaseClient();
+  const today = formatTodayISO();
+  const paymentId = `CCP-${Date.now().toString(36).toUpperCase()}`;
+
+  const { data: payData, error: payErr } = await client
+    .from('ccp_payments')
+    .insert({
+      id: paymentId,
+      user_id: params.user.id,
+      username: params.user.username,
+      user_name: params.user.name,
+      user_phone: params.user.phone,
+      user_email: params.email || params.user.email || null,
+      plan_days: serializePlanDays(params.planDays) || '30',
+      amount_dzd: Math.round(params.amountDzd),
+      ccp_reference: params.ccpReference || null,
+      status: 'pending',
+    })
+    .select('*')
+    .single();
+
+  if (payErr || !payData) {
+    throw new Error(payErr?.message || 'Impossible d’enregistrer la demande CCP.');
+  }
+
+  const { data: userData, error: userErr } = await client
+    .from('app_users')
+    .update({
+      subscription_status: 'pending_verification',
+      plan_days: serializePlanDays(params.planDays),
+      email: params.email || params.user.email || null,
+      ccp_reference: params.ccpReference || params.user.ccpReference || null,
+      proof_submitted_at: today,
+    })
+    .eq('id', params.user.id)
+    .select(PUBLIC_USER_COLUMNS)
+    .single();
+
+  if (userErr || !userData) {
+    throw new Error(userErr?.message || 'Impossible de mettre à jour le statut utilisateur.');
+  }
+
+  return {
+    payment: mapCcpPaymentRow(payData as CcpPaymentRow),
+    user: mapAppUserRow(userData as AppUserRow),
+  };
+}
+
+export async function updateAppUserSubscription(params: {
+  userId: string;
+  status: SubscriptionStatus;
+  planDays?: PlanDurationDays;
+  ccpReference?: string;
+}): Promise<AccountUser> {
+  const client = getSupabaseClient();
+  const today = formatTodayISO();
+
+  const patch: Record<string, string | null> = {
+    subscription_status: params.status,
+  };
+
+  if (params.ccpReference !== undefined) {
+    patch.ccp_reference = params.ccpReference || null;
+  }
+
+  if (params.status === 'active_pro') {
+    const days = params.planDays || 30;
+    patch.plan_days = serializePlanDays(days);
+    patch.activated_at = today;
+    patch.expires_at = days === 'unlimited' ? null : addDaysToIsoDate(today, days);
+  } else if (params.status === 'pending_verification') {
+    patch.proof_submitted_at = today;
+  } else if (params.status === 'free_test') {
+    patch.activated_at = null;
+    patch.expires_at = null;
+  }
+
+  const { data, error } = await client
+    .from('app_users')
+    .update(patch)
+    .eq('id', params.userId)
+    .select(PUBLIC_USER_COLUMNS)
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || 'Mise à jour du compte impossible.');
+  }
+  return mapAppUserRow(data as AppUserRow);
+}
+
+export async function reviewCcpPayment(params: {
+  payment: CcpPaymentRequest;
+  decision: 'approved' | 'rejected';
+  days?: PlanDurationDays;
+  adminNote?: string;
+}): Promise<{ payment: CcpPaymentRequest; user: AccountUser }> {
+  const client = getSupabaseClient();
+  const chosenDays = params.days || params.payment.planDays || 30;
+
+  const { data: payData, error: payErr } = await client
+    .from('ccp_payments')
+    .update({
+      status: params.decision,
+      plan_days: serializePlanDays(chosenDays) || '30',
+      admin_note: params.adminNote || null,
+      reviewed_at: new Date().toISOString(),
+    })
+    .eq('id', params.payment.id)
+    .select('*')
+    .single();
+
+  if (payErr || !payData) {
+    throw new Error(payErr?.message || 'Mise à jour de la demande CCP impossible.');
+  }
+
+  const updatedUser = await updateAppUserSubscription({
+    userId: params.payment.userId,
+    status: params.decision === 'approved' ? 'active_pro' : 'free_test',
+    planDays: chosenDays,
+    ccpReference: params.adminNote || params.payment.ccpReference,
+  });
+
+  return {
+    payment: mapCcpPaymentRow(payData as CcpPaymentRow),
+    user: updatedUser,
+  };
+}
+
+export async function updateAppUserProfile(
+  userId: string,
+  profile: ArtisanProfile
+): Promise<AccountUser> {
+  const client = getSupabaseClient();
+  const photo = getProfilePhoto(profile);
+  const patch: Record<string, string | null> = {
+    specialty: profile.specialty.trim() || null,
+    city: profile.address.trim() || null,
+  };
+  if (profile.businessName.trim()) {
+    patch.name = profile.businessName.trim();
+  }
+  if (profile.phone.trim()) {
+    patch.phone = profile.phone.trim();
+  }
+  if (!photo) {
+    patch.photo_url = null;
+  } else if (!photo.startsWith('data:')) {
+    patch.photo_url = photo;
+  }
+
+  const { data, error } = await client
+    .from('app_users')
+    .update(patch)
+    .eq('id', userId)
+    .select(PUBLIC_USER_COLUMNS)
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || 'Synchronisation du profil impossible.');
+  }
+  return mapAppUserRow(data as AppUserRow);
+}
+
+// ============================================================
+// Supabase Storage bucket "portfolios" (<= 512 Ko WebP/JPEG)
+// ============================================================
+export async function uploadImageToPortfoliosBucket(
+  userId: string,
+  folder: 'avatar' | 'items' | 'sites',
+  dataUrl: string
+): Promise<{ publicUrl: string; storagePath: string }> {
+  const client = getSupabaseClient();
+  const blob = dataUrlToBlob(dataUrl);
+
+  if (blob.size > STORAGE_MAX_IMAGE_BYTES) {
+    throw new InvalidImageFileError(
+      'Image trop volumineuse (> 512 Ko). Réessayez avec une photo plus légère.'
+    );
+  }
+
+  const ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpg';
+  const safeUser = userId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const storagePath = `${safeUser}/${folder}/${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}.${ext}`;
+
+  const { error: uploadErr } = await client.storage
+    .from(SUPABASE_PORTFOLIO_BUCKET)
+    .upload(storagePath, blob, {
+      contentType: blob.type,
+      cacheControl: '31536000',
+      upsert: true,
+    });
+
+  if (uploadErr) {
+    throw new Error(uploadErr.message || 'Échec de l’envoi vers Supabase Storage.');
+  }
+
+  const { data } = client.storage
+    .from(SUPABASE_PORTFOLIO_BUCKET)
+    .getPublicUrl(storagePath);
+
+  return {
+    publicUrl: data.publicUrl,
+    storagePath,
+  };
+}
+
+export async function removeStorageObject(storagePath?: string): Promise<void> {
+  if (!storagePath || !isSupabaseConfigured) return;
+  try {
+    const client = getSupabaseClient();
+    await client.storage.from(SUPABASE_PORTFOLIO_BUCKET).remove([storagePath]);
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+// ============================================================
+// portfolio_items CRUD
+// ============================================================
+export async function fetchPortfolioItems(artisanId: string): Promise<PortfolioItem[]> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('portfolio_items')
+    .select('*')
+    .eq('artisan_id', artisanId)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data || []).map((row) => mapPortfolioItemRow(row as PortfolioItemRow));
+}
+
+export async function upsertPortfolioItemInDb(
+  artisanId: string,
+  item: PortfolioItem
+): Promise<PortfolioItem> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('portfolio_items')
+    .upsert({
+      id: item.id,
+      artisan_id: artisanId,
+      title: item.title.trim(),
+      category: item.category,
+      description: item.description.trim(),
+      stage: item.stage,
+      image_url: item.imageUrl,
+      storage_path: item.storagePath || null,
+      source_site_id: item.sourceSiteId || null,
+    })
+    .select('*')
+    .single();
+  if (error || !data) {
+    throw new Error(error?.message || 'Impossible de sauvegarder la réalisation.');
+  }
+  return mapPortfolioItemRow(data as PortfolioItemRow);
+}
+
+export async function deletePortfolioItemInDb(
+  itemId: string,
+  storagePath?: string
+): Promise<void> {
+  const client = getSupabaseClient();
+  const { error } = await client.from('portfolio_items').delete().eq('id', itemId);
+  if (error) throw new Error(error.message);
+  await removeStorageObject(storagePath);
+}
+
+// ============================================================
+// artisan_workspaces sync
+// ============================================================
+export interface PersistedWorkspaceData {
+  profile?: ArtisanProfile;
+  clients?: Client[];
+  quotes?: Quote[];
+  sites?: Site[];
+  payments?: Payment[];
+  catalog?: CatalogItem[];
+  userQuotesCreated?: number;
+  isBlankMode?: boolean;
+  language?: Language;
+  whatsappLang?: WhatsAppLang;
+}
+
+export async function fetchArtisanWorkspace(
+  artisanId: string
+): Promise<PersistedWorkspaceData | null> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('artisan_workspaces')
+    .select('workspace_data')
+    .eq('artisan_id', artisanId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data || !data.workspace_data || typeof data.workspace_data !== 'object') {
+    return null;
+  }
+  return data.workspace_data as PersistedWorkspaceData;
+}
+
+export async function saveArtisanWorkspace(
+  artisanId: string,
+  state: Pick<
+    AppState,
+    | 'profile'
+    | 'clients'
+    | 'quotes'
+    | 'sites'
+    | 'payments'
+    | 'catalog'
+    | 'userQuotesCreated'
+    | 'isBlankMode'
+    | 'language'
+    | 'whatsappLang'
+  >
+): Promise<void> {
+  const client = getSupabaseClient();
+  const payload: PersistedWorkspaceData = {
+    profile: state.profile,
+    clients: state.clients,
+    quotes: state.quotes,
+    sites: state.sites,
+    payments: state.payments,
+    catalog: state.catalog,
+    userQuotesCreated: state.userQuotesCreated,
+    isBlankMode: state.isBlankMode,
+    language: state.language,
+    whatsappLang: state.whatsappLang,
+  };
+
+  const { error } = await client.from('artisan_workspaces').upsert({
+    artisan_id: artisanId,
+    workspace_data: payload,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw new Error(error.message);
+}
+
+// ============================================================
+// Public Directory (app_users + portfolio_items) & lead_requests
+// ============================================================
+export async function fetchDirectoryArtisansFromSupabase(): Promise<DirectoryArtisan[]> {
+  const client = getSupabaseClient();
+  const [{ data: usersData, error: usersErr }, { data: itemsData, error: itemsErr }] =
+    await Promise.all([
+      client
+        .from('app_users')
+        .select(PUBLIC_USER_COLUMNS)
+        .eq('role', 'artisan')
+        .neq('subscription_status', 'expired')
+        .order('created_at', { ascending: false }),
+      client
+        .from('portfolio_items')
+        .select('*')
+        .order('created_at', { ascending: false }),
+    ]);
+
+  if (usersErr) throw new Error(usersErr.message);
+  if (itemsErr) throw new Error(itemsErr.message);
+
+  const itemsByArtisan = new Map<string, PublicPortfolioItem[]>();
+  for (const raw of itemsData || []) {
+    const row = raw as PortfolioItemRow;
+    const mapped = mapPortfolioItemRow(row);
+    const list = itemsByArtisan.get(row.artisan_id) || [];
+    list.push({
+      id: mapped.id,
+      title: mapped.title,
+      category: mapped.category,
+      description: mapped.description,
+      stage: mapped.stage,
+      imageUrl: mapped.imageUrl,
+      createdAt: mapped.createdAt,
+    });
+    itemsByArtisan.set(row.artisan_id, list);
+  }
+
+  return (usersData || []).map((raw) => {
+    const user = mapAppUserRow(raw as AppUserRow);
+    const specialty = user.specialty || 'Artisan Bâtiment';
+    return {
+      id: user.id,
+      businessName: user.name || user.username,
+      specialty,
+      category: inferCategoryFromSpecialty(specialty),
+      city: user.city || 'Alger',
+      phone: user.phone,
+      photo: user.photo,
+      verified: isSubscriptionActivePro(user),
+      items: itemsByArtisan.get(user.id) || [],
+    };
+  });
+}
+
+export async function fetchPublicPortfolioByArtisanId(
+  artisanId: string
+): Promise<PublicPortfolioData | null> {
+  if (!isSupabaseConfigured || !artisanId) return null;
+  const client = getSupabaseClient();
+  const [{ data: userData, error: userErr }, { data: itemsData, error: itemsErr }] =
+    await Promise.all([
+      client
+        .from('app_users')
+        .select(PUBLIC_USER_COLUMNS)
+        .eq('id', artisanId)
+        .maybeSingle(),
+      client
+        .from('portfolio_items')
+        .select('*')
+        .eq('artisan_id', artisanId)
+        .order('created_at', { ascending: false }),
+    ]);
+
+  if (userErr || itemsErr || !userData) return null;
+  const user = mapAppUserRow(userData as AppUserRow);
+  const items: PublicPortfolioItem[] = (itemsData || []).map((raw) => {
+    const mapped = mapPortfolioItemRow(raw as PortfolioItemRow);
+    return {
+      id: mapped.id,
+      title: mapped.title,
+      category: mapped.category,
+      description: mapped.description,
+      stage: mapped.stage,
+      imageUrl: mapped.imageUrl,
+      createdAt: mapped.createdAt,
+    };
+  });
+
+  return {
+    id: user.id,
+    source: 'cloud',
+    verified: isSubscriptionActivePro(user),
+    artisan: {
+      businessName: user.name || user.username,
+      specialty: user.specialty || '',
+      phone: user.phone,
+      address: user.city || '',
+      photo: user.photo,
+    },
+    items,
+  };
+}
+
+export async function createLeadRequest(params: {
+  artisanId?: string;
+  artisanName?: string;
+  clientUserId?: string;
+  clientName: string;
+  clientPhone: string;
+  specialty: string;
+  city: string;
+  description: string;
+}): Promise<LeadRequest> {
+  const client = getSupabaseClient();
+  const id = `LEAD-${Date.now().toString(36).toUpperCase()}`;
+  const { data, error } = await client
+    .from('lead_requests')
+    .insert({
+      id,
+      artisan_id: params.artisanId || null,
+      artisan_name: params.artisanName || null,
+      client_user_id: params.clientUserId || null,
+      client_name: params.clientName.trim(),
+      client_phone: params.clientPhone.trim(),
+      specialty: params.specialty.trim(),
+      city: params.city.trim(),
+      description: params.description.trim(),
+      status: 'new',
+    })
+    .select('*')
+    .single();
+  if (error || !data) {
+    throw new Error(error?.message || 'Impossible d’enregistrer la demande de devis.');
+  }
+  return mapLeadRequestRow(data as LeadRequestRow);
+}
+
+export async function fetchArtisanLeads(artisanId: string): Promise<LeadRequest[]> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('lead_requests')
+    .select('*')
+    .eq('artisan_id', artisanId)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data || []).map((row) => mapLeadRequestRow(row as LeadRequestRow));
+}
+
+export async function updateLeadRequestStatus(
+  leadId: string,
+  status: 'new' | 'contacted' | 'closed'
+): Promise<LeadRequest> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('lead_requests')
+    .update({ status })
+    .eq('id', leadId)
+    .select('*')
+    .single();
+  if (error || !data) {
+    throw new Error(error?.message || 'Mise à jour de la demande impossible.');
+  }
+  return mapLeadRequestRow(data as LeadRequestRow);
+}

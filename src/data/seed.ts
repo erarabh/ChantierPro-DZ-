@@ -5,12 +5,12 @@ import { generateSaasUserId } from '../services/saas';
 export const STORAGE_KEY = 'chantierpro_dz_state_v1';
 export const FREE_QUOTE_LIMIT = 3;
 export const FREE_PORTFOLIO_LIMIT = 2;
+export const PRO_PORTFOLIO_LIMIT = 12;
 
 export const SEED_SAAS_USERS: AccountUser[] = [
   {
     id: 'USR-DZ-1001',
     username: 'karim',
-    password: '123456',
     role: 'artisan',
     name: 'Karim Benali',
     specialty: 'Plombier Chauffagiste & Rénovation',
@@ -24,7 +24,6 @@ export const SEED_SAAS_USERS: AccountUser[] = [
   {
     id: 'USR-DZ-1042',
     username: 'nabil',
-    password: '123456',
     role: 'artisan',
     name: 'Nabil Mansouri',
     specialty: 'Électricien Bâtiment & Domotique',
@@ -41,7 +40,6 @@ export const SEED_SAAS_USERS: AccountUser[] = [
   {
     id: 'USR-DZ-1089',
     username: 'yacine',
-    password: '123456',
     role: 'artisan',
     name: 'Yacine Rahmani',
     specialty: 'Peintre Décorateur & Placoplâtre',
@@ -58,7 +56,6 @@ export const SEED_SAAS_USERS: AccountUser[] = [
   {
     id: 'USR-DZ-1120',
     username: 'amine',
-    password: '123456',
     role: 'particulier',
     name: 'Amine Khelifi',
     city: 'Bab Ezzouar, Alger',
@@ -71,7 +68,6 @@ export const SEED_SAAS_USERS: AccountUser[] = [
   {
     id: 'USR-DZ-1155',
     username: 'farid',
-    password: '123456',
     role: 'artisan',
     name: 'Farid Bouzid',
     specialty: 'Carreleur & Pose Marbre',
@@ -91,8 +87,8 @@ export const SEED_STATE: AppState = {
   isAuthenticated: false,
   activeSpace: 'artisan',
   userRole: 'artisan',
-  currentUserId: 'USR-DZ-1001',
-  saasUsers: SEED_SAAS_USERS,
+  currentUserId: '',
+  saasUsers: [],
   language: 'fr',
   whatsappLang: 'fr',
   userQuotesCreated: 0,
@@ -418,7 +414,6 @@ export function createBlankState(
   const blankUser: AccountUser = {
     id: newUserId,
     username: `artisan_${newUserId.slice(-4)}`,
-    password: '123456',
     role: 'artisan',
     name: language === 'ar' ? 'حرفي جديد' : 'Nouvel Artisan',
     specialtyOrCity: '',
@@ -519,7 +514,6 @@ export function loadAppState(): AppState {
       const base: AccountUser = {
         ...u,
         username: fallbackUsername,
-        password: u.password || seedMatch?.password || '123456',
       };
       if (u.id === loadedCurrentId && !Array.isArray(parsed.saasUsers)) {
         return {

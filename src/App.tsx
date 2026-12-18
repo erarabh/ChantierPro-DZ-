@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -22,7 +22,9 @@ import type {
   ArtisanProfile,
   CatalogCategory,
   CatalogItem,
+  CcpPaymentRequest,
   Client,
+  LeadRequest,
   Payment,
   PlanDurationDays,
   PortfolioItem,
@@ -37,13 +39,12 @@ import type {
   WhatsAppLang,
 } from './types';
 import {
-  createBlankState,
   FREE_PORTFOLIO_LIMIT,
   FREE_QUOTE_LIMIT,
-  loadAppState,
-  saveAppState,
+  PRO_PORTFOLIO_LIMIT,
   SEED_STATE,
 } from './data/seed';
+import { DEFAULT_CATALOG } from './data/catalog';
 import { getTranslations } from './i18n';
 import {
   formatTodayISO,
@@ -56,10 +57,26 @@ import {
   parsePublicPortfolioRoute,
 } from './services/publicPortfolio';
 import {
-  addDaysToIsoDate,
   getCurrentAccountUser,
   isSubscriptionActivePro,
 } from './services/saas';
+import { isSupabaseConfigured } from './lib/supabase';
+import {
+  deletePortfolioItemInDb,
+  fetchAllAppUsers,
+  fetchAllCcpPayments,
+  fetchArtisanLeads,
+  fetchArtisanWorkspace,
+  fetchPortfolioItems,
+  reviewCcpPayment,
+  saveArtisanWorkspace,
+  submitCcpPaymentProof,
+  updateAppUserProfile,
+  updateAppUserSubscription,
+  updateLeadRequestStatus,
+  uploadImageToPortfoliosBucket,
+  upsertPortfolioItemInDb,
+} from './services/supabaseService';
 import { ArtisanAvatar } from './components/ArtisanAvatar';
 import { DashboardView } from './components/DashboardView';
 import { ClientsView } from './components/ClientsView';
@@ -76,6 +93,33 @@ import { SuperAdminView } from './components/SuperAdminView';
 import { AuthScreen } from './components/AuthScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { Toast } from './components/Toast';
+
+function createInitialMemoryState(): AppState {
+  return {
+    isAuthenticated: false,
+    activeSpace: 'artisan',
+    userRole: 'artisan',
+    currentUserId: '',
+    saasUsers: [],
+    language: 'fr',
+    whatsappLang: 'fr',
+    userQuotesCreated: 0,
+    catalog: DEFAULT_CATALOG,
+    profile: {
+      businessName: '',
+      specialty: '',
+      phone: '',
+      address: '',
+      showAvatarOnPdf: true,
+      defaultDepositPercent: 40,
+    },
+    portfolio: [],
+    clients: [],
+    quotes: [],
+    sites: [],
+    payments: [],
+  };
+}
 
 function mapPortfolioToPublic(items: PortfolioItem[]): PublicPortfolioItem[] {
   return items.map((p) => ({
@@ -114,7 +158,7 @@ function syncArtisanToSaasUsers(
             [specialty || u.specialty, city || u.city]
               .filter(Boolean)
               .join(' · ') || u.specialtyOrCity,
-          photo: photo || u.photo,
+          photo,
           publishedItems,
         }
       : u
@@ -139,7 +183,15 @@ export default function App() {
       }).isPublicMode
   );
 
-  const [state, setState] = useState<AppState>(() => loadAppState());
+  // In-memory state synced with Supabase (no localStorage persistence for SaaS data)
+  const [state, setState] = useState<AppState>(() => createInitialMemoryState());
+  const [ccpPayments, setCcpPayments] = useState<CcpPaymentRequest[]>([]);
+  const [artisanLeads, setArtisanLeads] = useState<LeadRequest[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+
+  const hydratedArtisanIdRef = useRef<string | null>(null);
+  const skipNextWorkspaceSaveRef = useRef<boolean>(false);
+
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -172,6 +224,10 @@ export default function App() {
   const [remindQuoteIntent, setRemindQuoteIntent] = useState<string | null>(null);
 
   const t = getTranslations(state.language);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
 
   // Listen to browser navigation changes for public portfolio route
   useEffect(() => {
@@ -217,28 +273,60 @@ export default function App() {
     };
   }, [publicRoute]);
 
-  // Persist to localStorage (only when operating in artisan app mode)
-  useEffect(() => {
-    if (publicRoute.isPublicMode) return;
-    saveAppState(state);
-  }, [state, publicRoute.isPublicMode]);
-
-  // Sync HTML lang & dir (RTL for Arabic) in artisan app mode
+  // Sync HTML lang & dir (RTL for Arabic)
   useEffect(() => {
     if (publicRoute.isPublicMode) return;
     document.documentElement.lang = state.language;
     document.documentElement.dir = state.language === 'ar' ? 'rtl' : 'ltr';
   }, [state.language, publicRoute.isPublicMode]);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
-
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2600);
+    const timer = window.setTimeout(() => setToast(null), 2800);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  // Debounced sync of authenticated Artisan workspace -> Supabase artisan_workspaces
+  useEffect(() => {
+    if (
+      publicRoute.isPublicMode ||
+      !isSupabaseConfigured ||
+      !state.isAuthenticated ||
+      state.activeSpace !== 'artisan' ||
+      !state.currentUserId ||
+      hydratedArtisanIdRef.current !== state.currentUserId
+    ) {
+      return;
+    }
+    if (skipNextWorkspaceSaveRef.current) {
+      skipNextWorkspaceSaveRef.current = false;
+      return;
+    }
+
+    const artisanId = state.currentUserId;
+    const timer = window.setTimeout(() => {
+      saveArtisanWorkspace(artisanId, state).catch(() => {
+        // Silent retry on next mutation; explicit actions also surface errors
+      });
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    publicRoute.isPublicMode,
+    state.isAuthenticated,
+    state.activeSpace,
+    state.currentUserId,
+    state.profile,
+    state.clients,
+    state.quotes,
+    state.sites,
+    state.payments,
+    state.catalog,
+    state.userQuotesCreated,
+    state.isBlankMode,
+    state.language,
+    state.whatsappLang,
+  ]);
 
   const toggleLanguage = () => {
     setState((prev) => ({
@@ -251,6 +339,175 @@ export default function App() {
   const handleChangeWhatsappLang = (whatsappLang: WhatsAppLang) => {
     setState((prev) => ({ ...prev, whatsappLang }));
   };
+
+  // Super Admin loader
+  const refreshAdminData = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    setAdminLoading(true);
+    try {
+      const [usersRows, paymentRows] = await Promise.all([
+        fetchAllAppUsers(),
+        fetchAllCcpPayments(),
+      ]);
+      setState((prev) => ({ ...prev, saasUsers: usersRows }));
+      setCcpPayments(paymentRows);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t.auth.networkError);
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [notify, t.auth.networkError]);
+
+  // Unified Supabase Authentication handler
+  const handleAuthenticated = useCallback(
+    async (user: AccountUser) => {
+      setSettingsOpen(false);
+      setUpgradeOpen(false);
+      setGuideOpen(false);
+
+      if (user.role === 'super_admin') {
+        hydratedArtisanIdRef.current = null;
+        setArtisanLeads([]);
+        setState((prev) => ({
+          ...prev,
+          isAuthenticated: true,
+          activeSpace: 'super_admin',
+          currentUserId: user.id,
+          saasUsers: [user],
+        }));
+        notify(t.auth.welcomeBack(user.name || user.username));
+        await refreshAdminData();
+        return;
+      }
+
+      if (user.role === 'particulier') {
+        hydratedArtisanIdRef.current = null;
+        setCcpPayments([]);
+        setArtisanLeads([]);
+        setState((prev) => ({
+          ...prev,
+          isAuthenticated: true,
+          activeSpace: 'particulier',
+          userRole: 'particulier',
+          currentUserId: user.id,
+          saasUsers: [user],
+        }));
+        notify(t.auth.welcomeBack(user.name || user.username));
+        return;
+      }
+
+      // Artisan space: hydrate workspace, portfolio_items & incoming lead_requests
+      hydratedArtisanIdRef.current = null;
+      skipNextWorkspaceSaveRef.current = true;
+      setCcpPayments([]);
+
+      let remoteWorkspace = null;
+      let remotePortfolio: PortfolioItem[] = [];
+      let remoteLeads: LeadRequest[] = [];
+
+      if (isSupabaseConfigured) {
+        try {
+          const [ws, items, leads] = await Promise.all([
+            fetchArtisanWorkspace(user.id),
+            fetchPortfolioItems(user.id),
+            fetchArtisanLeads(user.id),
+          ]);
+          remoteWorkspace = ws;
+          remotePortfolio = items;
+          remoteLeads = leads;
+        } catch (err) {
+          notify(err instanceof Error ? err.message : t.auth.networkError);
+        }
+      }
+
+      const fallbackProfile: ArtisanProfile = {
+        businessName: user.name || user.username,
+        specialty: user.specialty || '',
+        phone: user.phone || '',
+        address: user.city || '',
+        photo: user.photo,
+        avatarDataUrl: user.photo,
+        showAvatarOnPdf: true,
+        defaultDepositPercent: 40,
+      };
+
+      const mergedProfile: ArtisanProfile = remoteWorkspace?.profile
+        ? {
+            ...fallbackProfile,
+            ...remoteWorkspace.profile,
+            photo:
+              user.photo ||
+              remoteWorkspace.profile.photo ||
+              remoteWorkspace.profile.avatarDataUrl ||
+              undefined,
+            avatarDataUrl:
+              user.photo ||
+              remoteWorkspace.profile.photo ||
+              remoteWorkspace.profile.avatarDataUrl ||
+              undefined,
+          }
+        : fallbackProfile;
+
+      const enrichedUser: AccountUser = {
+        ...user,
+        publishedItems: mapPortfolioToPublic(remotePortfolio),
+      };
+
+      setArtisanLeads(remoteLeads);
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: true,
+        activeSpace: 'artisan',
+        userRole: 'artisan',
+        currentUserId: user.id,
+        saasUsers: [enrichedUser],
+        profile: mergedProfile,
+        portfolio: remotePortfolio,
+        clients: Array.isArray(remoteWorkspace?.clients)
+          ? remoteWorkspace.clients
+          : [],
+        quotes: Array.isArray(remoteWorkspace?.quotes)
+          ? remoteWorkspace.quotes
+          : [],
+        sites: Array.isArray(remoteWorkspace?.sites)
+          ? remoteWorkspace.sites.map((s) => ({
+              ...s,
+              expenses: Array.isArray(s.expenses) ? s.expenses : [],
+              shoppingList: Array.isArray(s.shoppingList) ? s.shoppingList : [],
+              photos: Array.isArray(s.photos) ? s.photos : [],
+            }))
+          : [],
+        payments: Array.isArray(remoteWorkspace?.payments)
+          ? remoteWorkspace.payments
+          : [],
+        catalog:
+          Array.isArray(remoteWorkspace?.catalog) &&
+          remoteWorkspace.catalog.length > 0
+            ? remoteWorkspace.catalog
+            : DEFAULT_CATALOG,
+        userQuotesCreated:
+          typeof remoteWorkspace?.userQuotesCreated === 'number'
+            ? remoteWorkspace.userQuotesCreated
+            : 0,
+        isBlankMode: Boolean(remoteWorkspace?.isBlankMode),
+        language:
+          remoteWorkspace?.language === 'ar' ||
+          remoteWorkspace?.language === 'fr'
+            ? remoteWorkspace.language
+            : prev.language,
+        whatsappLang:
+          remoteWorkspace?.whatsappLang === 'darija' ||
+          remoteWorkspace?.whatsappLang === 'fr'
+            ? remoteWorkspace.whatsappLang
+            : prev.whatsappLang,
+      }));
+
+      hydratedArtisanIdRef.current = user.id;
+      setActiveTab('dashboard');
+      notify(t.auth.welcomeBack(user.name || user.username));
+    },
+    [notify, refreshAdminData, t.auth.networkError, t.auth.welcomeBack]
+  );
 
   // Client handlers
   const handleSaveClient = (client: Client, isNew: boolean) => {
@@ -362,7 +619,6 @@ export default function App() {
     return copy;
   };
 
-  // Infer default category from artisan specialty string
   const inferDefaultCategory = (): CatalogCategory => {
     const spec = state.profile.specialty.toLowerCase();
     if (spec.includes('électr') || spec.includes('electr')) return 'electricity';
@@ -445,7 +701,7 @@ export default function App() {
     );
   };
 
-  // Site handlers
+  // Site handlers (auto-upload compressed site photos to Storage bucket "portfolios")
   const createOrOpenSiteForQuote = (quoteId: string) => {
     const existing = state.sites.find((s) => s.quoteId === quoteId);
     if (existing) {
@@ -480,6 +736,44 @@ export default function App() {
       ...prev,
       sites: prev.sites.map((s) => (s.id === updated.id ? updated : s)),
     }));
+
+    const userId = state.currentUserId;
+    if (!isSupabaseConfigured || !userId) return;
+
+    const pendingDataPhotos = updated.photos.filter((p) =>
+      p.dataUrl.startsWith('data:')
+    );
+    if (pendingDataPhotos.length === 0) return;
+
+    Promise.all(
+      pendingDataPhotos.map(async (photo) => {
+        const uploaded = await uploadImageToPortfoliosBucket(
+          userId,
+          'sites',
+          photo.dataUrl
+        );
+        return { id: photo.id, url: uploaded.publicUrl };
+      })
+    )
+      .then((results) => {
+        const urlMap = new Map(results.map((r) => [r.id, r.url]));
+        setState((prev) => ({
+          ...prev,
+          sites: prev.sites.map((s) =>
+            s.id === updated.id
+              ? {
+                  ...s,
+                  photos: s.photos.map((p) =>
+                    urlMap.has(p.id) ? { ...p, dataUrl: urlMap.get(p.id)! } : p
+                  ),
+                }
+              : s
+          ),
+        }));
+      })
+      .catch((err) => {
+        notify(err instanceof Error ? err.message : t.auth.networkError);
+      });
   };
 
   const handleDeleteSite = (siteId: string) => {
@@ -507,43 +801,100 @@ export default function App() {
     notify(state.language === 'ar' ? 'تم حذف الدفعة.' : 'Versement supprimé.');
   };
 
-  // Settings & Portfolio handlers (auto-publish to Artisan directory entry)
+  // Lead status update
+  const handleUpdateLeadStatus = (
+    leadId: string,
+    status: 'new' | 'contacted' | 'closed'
+  ) => {
+    setArtisanLeads((prev) =>
+      prev.map((l) => (l.id === leadId ? { ...l, status } : l))
+    );
+    if (isSupabaseConfigured) {
+      updateLeadRequestStatus(leadId, status).catch((err) => {
+        notify(err instanceof Error ? err.message : t.auth.networkError);
+      });
+    }
+  };
+
+  // Profile & Avatar sync to Supabase Storage "portfolios" + app_users
+  const syncProfileToCloud = useCallback(
+    async (userId: string, nextProfile: ArtisanProfile) => {
+      if (!isSupabaseConfigured || !userId) return;
+      try {
+        let finalProfile = nextProfile;
+        const currentPhoto = getProfilePhoto(nextProfile);
+        if (currentPhoto && currentPhoto.startsWith('data:')) {
+          const uploaded = await uploadImageToPortfoliosBucket(
+            userId,
+            'avatar',
+            currentPhoto
+          );
+          finalProfile = {
+            ...nextProfile,
+            photo: uploaded.publicUrl,
+            avatarDataUrl: uploaded.publicUrl,
+          };
+          setState((prev) => ({
+            ...prev,
+            profile: {
+              ...prev.profile,
+              photo: uploaded.publicUrl,
+              avatarDataUrl: uploaded.publicUrl,
+            },
+            saasUsers: syncArtisanToSaasUsers(
+              prev.saasUsers,
+              userId,
+              finalProfile,
+              prev.portfolio
+            ),
+          }));
+        }
+        const updatedUser = await updateAppUserProfile(userId, finalProfile);
+        setState((prev) => ({
+          ...prev,
+          saasUsers: prev.saasUsers.map((u) =>
+            u.id === updatedUser.id
+              ? { ...updatedUser, publishedItems: u.publishedItems }
+              : u
+          ),
+        }));
+      } catch (err) {
+        notify(err instanceof Error ? err.message : t.auth.networkError);
+      }
+    },
+    [notify, t.auth.networkError]
+  );
+
   const handleSaveProfile = (profile: ArtisanProfile) => {
-    setState((prev) => {
-      const updatedUsers = syncArtisanToSaasUsers(
+    const userId = state.currentUserId;
+    setState((prev) => ({
+      ...prev,
+      profile,
+      saasUsers: syncArtisanToSaasUsers(
         prev.saasUsers,
         prev.currentUserId,
         profile,
         prev.portfolio
-      );
-      const next: AppState = {
-        ...prev,
-        profile,
-        saasUsers: updatedUsers,
-        isBlankMode: profile.businessName.trim() ? false : prev.isBlankMode,
-      };
-      saveAppState(next);
-      return next;
-    });
+      ),
+      isBlankMode: profile.businessName.trim() ? false : prev.isBlankMode,
+    }));
+    void syncProfileToCloud(userId, profile);
   };
 
   const handleUpdateProfilePatch = (patch: Partial<ArtisanProfile>) => {
-    setState((prev) => {
-      const nextProfile = { ...prev.profile, ...patch };
-      const updatedUsers = syncArtisanToSaasUsers(
+    const userId = state.currentUserId;
+    const nextProfile = { ...state.profile, ...patch };
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, ...patch },
+      saasUsers: syncArtisanToSaasUsers(
         prev.saasUsers,
         prev.currentUserId,
-        nextProfile,
+        { ...prev.profile, ...patch },
         prev.portfolio
-      );
-      const next: AppState = {
-        ...prev,
-        profile: nextProfile,
-        saasUsers: updatedUsers,
-      };
-      saveAppState(next);
-      return next;
-    });
+      ),
+    }));
+    void syncProfileToCloud(userId, nextProfile);
   };
 
   const handleToggleAvatarOnPdf = (showAvatarOnPdf: boolean) => {
@@ -555,72 +906,178 @@ export default function App() {
     setActiveTab('portfolio');
   };
 
+  // Portfolio CRUD synced with Supabase Storage "portfolios" + portfolio_items
   const handleAddPortfolioItem = (item: PortfolioItem): boolean => {
     if (!isProActive && userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
       openUpgradeModal('portfolio');
       return false;
     }
+    if (isProActive && userPortfolioCount >= PRO_PORTFOLIO_LIMIT) {
+      notify(t.portfolio.proLimitReached(PRO_PORTFOLIO_LIMIT));
+      return false;
+    }
+
+    const userId = state.currentUserId;
     setState((prev) => {
       const nextPortfolio = [item, ...prev.portfolio];
-      const updatedUsers = syncArtisanToSaasUsers(
-        prev.saasUsers,
-        prev.currentUserId,
-        prev.profile,
-        nextPortfolio
-      );
       return {
         ...prev,
         portfolio: nextPortfolio,
-        saasUsers: updatedUsers,
+        saasUsers: syncArtisanToSaasUsers(
+          prev.saasUsers,
+          prev.currentUserId,
+          prev.profile,
+          nextPortfolio
+        ),
       };
     });
     notify(
       item.sourceSiteId ? t.portfolio.addedFromSite : t.portfolio.addedSuccess
     );
+
+    if (isSupabaseConfigured && userId) {
+      (async () => {
+        try {
+          let finalItem: PortfolioItem = { ...item, isDemo: false };
+          if (finalItem.imageUrl && finalItem.imageUrl.startsWith('data:')) {
+            const uploaded = await uploadImageToPortfoliosBucket(
+              userId,
+              'items',
+              finalItem.imageUrl
+            );
+            finalItem = {
+              ...finalItem,
+              imageUrl: uploaded.publicUrl,
+              storagePath: uploaded.storagePath,
+            };
+          }
+          const persisted = await upsertPortfolioItemInDb(userId, finalItem);
+          setState((prev) => {
+            const nextPortfolio = prev.portfolio.map((p) =>
+              p.id === item.id ? persisted : p
+            );
+            return {
+              ...prev,
+              portfolio: nextPortfolio,
+              saasUsers: syncArtisanToSaasUsers(
+                prev.saasUsers,
+                prev.currentUserId,
+                prev.profile,
+                nextPortfolio
+              ),
+            };
+          });
+        } catch (err) {
+          setState((prev) => {
+            const nextPortfolio = prev.portfolio.filter((p) => p.id !== item.id);
+            return {
+              ...prev,
+              portfolio: nextPortfolio,
+              saasUsers: syncArtisanToSaasUsers(
+                prev.saasUsers,
+                prev.currentUserId,
+                prev.profile,
+                nextPortfolio
+              ),
+            };
+          });
+          notify(err instanceof Error ? err.message : t.auth.networkError);
+        }
+      })();
+    }
+
     return true;
   };
 
   const handleUpdatePortfolioItem = (updated: PortfolioItem) => {
+    const userId = state.currentUserId;
     setState((prev) => {
       const nextPortfolio = prev.portfolio.map((p) =>
         p.id === updated.id ? updated : p
       );
-      const updatedUsers = syncArtisanToSaasUsers(
-        prev.saasUsers,
-        prev.currentUserId,
-        prev.profile,
-        nextPortfolio
-      );
       return {
         ...prev,
         portfolio: nextPortfolio,
-        saasUsers: updatedUsers,
+        saasUsers: syncArtisanToSaasUsers(
+          prev.saasUsers,
+          prev.currentUserId,
+          prev.profile,
+          nextPortfolio
+        ),
       };
     });
     notify(t.portfolio.updatedSuccess);
+
+    if (isSupabaseConfigured && userId) {
+      (async () => {
+        try {
+          let finalItem: PortfolioItem = { ...updated, isDemo: false };
+          if (finalItem.imageUrl && finalItem.imageUrl.startsWith('data:')) {
+            const uploaded = await uploadImageToPortfoliosBucket(
+              userId,
+              'items',
+              finalItem.imageUrl
+            );
+            finalItem = {
+              ...finalItem,
+              imageUrl: uploaded.publicUrl,
+              storagePath: uploaded.storagePath,
+            };
+          }
+          const persisted = await upsertPortfolioItemInDb(userId, finalItem);
+          setState((prev) => {
+            const nextPortfolio = prev.portfolio.map((p) =>
+              p.id === updated.id ? persisted : p
+            );
+            return {
+              ...prev,
+              portfolio: nextPortfolio,
+              saasUsers: syncArtisanToSaasUsers(
+                prev.saasUsers,
+                prev.currentUserId,
+                prev.profile,
+                nextPortfolio
+              ),
+            };
+          });
+        } catch (err) {
+          notify(err instanceof Error ? err.message : t.auth.networkError);
+        }
+      })();
+    }
   };
 
   const handleDeletePortfolioItem = (itemId: string) => {
+    const target = state.portfolio.find((p) => p.id === itemId);
     setState((prev) => {
       const nextPortfolio = prev.portfolio.filter((p) => p.id !== itemId);
-      const updatedUsers = syncArtisanToSaasUsers(
-        prev.saasUsers,
-        prev.currentUserId,
-        prev.profile,
-        nextPortfolio
-      );
       return {
         ...prev,
         portfolio: nextPortfolio,
-        saasUsers: updatedUsers,
+        saasUsers: syncArtisanToSaasUsers(
+          prev.saasUsers,
+          prev.currentUserId,
+          prev.profile,
+          nextPortfolio
+        ),
       };
     });
     notify(t.portfolio.deletedSuccess);
+
+    if (isSupabaseConfigured && target) {
+      deletePortfolioItemInDb(itemId, target.storagePath).catch((err) => {
+        notify(err instanceof Error ? err.message : t.auth.networkError);
+      });
+    }
   };
 
   const handleAddSiteToPortfolio = (site: Site, preferredPhotoUrl?: string) => {
     if (!isProActive && userPortfolioCount >= FREE_PORTFOLIO_LIMIT) {
       openUpgradeModal('portfolio');
+      return;
+    }
+    if (isProActive && userPortfolioCount >= PRO_PORTFOLIO_LIMIT) {
+      notify(t.portfolio.proLimitReached(PRO_PORTFOLIO_LIMIT));
       return;
     }
     const chosenPhoto = preferredPhotoUrl
@@ -644,24 +1101,65 @@ export default function App() {
   };
 
   const handleResetDemo = () => {
-    const demo: AppState = {
-      ...SEED_STATE,
-      isAuthenticated: true,
-      activeSpace: 'artisan',
-      userRole: 'artisan',
-      language: state.language,
-      whatsappLang: state.whatsappLang,
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...SEED_STATE.profile,
+        photo: prev.profile.photo,
+        avatarDataUrl: prev.profile.avatarDataUrl,
+      },
+      clients: SEED_STATE.clients,
+      quotes: SEED_STATE.quotes,
+      sites: SEED_STATE.sites,
+      payments: SEED_STATE.payments,
+      catalog: DEFAULT_CATALOG,
       userQuotesCreated: 0,
       isBlankMode: false,
-    };
-    saveAppState(demo);
-    setState(demo);
+    }));
   };
 
   const handleResetAllBlank = () => {
-    const blank = createBlankState(state.language, state.whatsappLang);
-    saveAppState(blank);
-    setState(blank);
+    const existingItems = [...state.portfolio];
+    const emptyProfile: ArtisanProfile = {
+      businessName: '',
+      specialty: '',
+      phone: '',
+      address: '',
+      nif: undefined,
+      nis: undefined,
+      ccpRip: undefined,
+      accountHolder: undefined,
+      photo: undefined,
+      avatarDataUrl: undefined,
+      showAvatarOnPdf: true,
+      defaultDepositPercent: 40,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      profile: emptyProfile,
+      clients: [],
+      quotes: [],
+      sites: [],
+      payments: [],
+      portfolio: [],
+      userQuotesCreated: 0,
+      isBlankMode: true,
+      saasUsers: syncArtisanToSaasUsers(
+        prev.saasUsers,
+        prev.currentUserId,
+        emptyProfile,
+        []
+      ),
+    }));
+
+    if (isSupabaseConfigured && state.currentUserId) {
+      void updateAppUserProfile(state.currentUserId, emptyProfile).catch(() => {});
+      for (const item of existingItems) {
+        void deletePortfolioItemInDb(item.id, item.storagePath).catch(() => {});
+      }
+    }
+
     setActiveTab('dashboard');
     notify(t.settings.resetAllSuccess);
   };
@@ -670,148 +1168,14 @@ export default function App() {
     setState((prev) => ({ ...prev, userQuotesCreated: 0 }));
   };
 
-  // Authentication & 3-Space Navigation
-  const handleLoginSuperAdmin = () => {
-    setState((prev) => ({
-      ...prev,
-      isAuthenticated: true,
-      activeSpace: 'super_admin',
-    }));
-    setSettingsOpen(false);
-    setUpgradeOpen(false);
-    setGuideOpen(false);
-    notify(t.auth.welcomeBack('Rabeh'));
-  };
-
-  const handleLoginUser = (user: AccountUser) => {
-    setState((prev) => {
-      const nextSpace = user.role === 'particulier' ? 'particulier' : 'artisan';
-      const switchedArtisan =
-        user.role === 'artisan' && user.id !== prev.currentUserId;
-
-      if (!switchedArtisan) {
-        return {
-          ...prev,
-          isAuthenticated: true,
-          currentUserId: user.id,
-          userRole: user.role,
-          activeSpace: nextSpace,
-        };
-      }
-
-      const isSeedKarim = user.id === SEED_STATE.currentUserId;
-      const nextProfile: ArtisanProfile = isSeedKarim
-        ? {
-            ...SEED_STATE.profile,
-            businessName: user.name || SEED_STATE.profile.businessName,
-            specialty: user.specialty || SEED_STATE.profile.specialty,
-            phone: user.phone || SEED_STATE.profile.phone,
-            address: user.city || SEED_STATE.profile.address,
-            photo: user.photo ?? SEED_STATE.profile.photo,
-            avatarDataUrl: user.photo ?? SEED_STATE.profile.avatarDataUrl,
-          }
-        : {
-            businessName: user.name,
-            specialty: user.specialty || '',
-            phone: user.phone,
-            address: user.city || '',
-            photo: user.photo,
-            avatarDataUrl: user.photo,
-            showAvatarOnPdf: true,
-            defaultDepositPercent: 40,
-          };
-
-      const nextPortfolio: PortfolioItem[] =
-        user.publishedItems && user.publishedItems.length > 0
-          ? user.publishedItems.map((item) => ({
-              id: item.id,
-              title: item.title,
-              category: item.category,
-              description: item.description,
-              stage: item.stage,
-              imageUrl: item.imageUrl || '',
-              createdAt: item.createdAt || formatTodayISO(),
-              isDemo: isSeedKarim,
-            }))
-          : isSeedKarim
-          ? SEED_STATE.portfolio
-          : [];
-
-      return {
-        ...prev,
-        isAuthenticated: true,
-        currentUserId: user.id,
-        userRole: user.role,
-        activeSpace: nextSpace,
-        profile: nextProfile,
-        portfolio: nextPortfolio,
-        clients: isSeedKarim ? SEED_STATE.clients : [],
-        quotes: isSeedKarim ? SEED_STATE.quotes : [],
-        sites: isSeedKarim ? SEED_STATE.sites : [],
-        payments: isSeedKarim ? SEED_STATE.payments : [],
-        userQuotesCreated: isSeedKarim ? 0 : 0,
-        isBlankMode: false,
-      };
-    });
-    setActiveTab('dashboard');
-    setSettingsOpen(false);
-    setUpgradeOpen(false);
-    setGuideOpen(false);
-    notify(t.auth.welcomeBack(user.name || user.username));
-  };
-
-  const handleRegisterUser = (newUser: AccountUser) => {
-    setState((prev) => {
-      const nextSpace =
-        newUser.role === 'particulier' ? 'particulier' : 'artisan';
-      const enrichedUser: AccountUser =
-        newUser.role === 'artisan'
-          ? { ...newUser, publishedItems: [] }
-          : newUser;
-
-      const baseUpdate: AppState = {
-        ...prev,
-        isAuthenticated: true,
-        currentUserId: enrichedUser.id,
-        userRole: enrichedUser.role,
-        activeSpace: nextSpace,
-        saasUsers: [enrichedUser, ...prev.saasUsers],
-      };
-
-      if (enrichedUser.role !== 'artisan') {
-        return baseUpdate;
-      }
-
-      return {
-        ...baseUpdate,
-        profile: {
-          businessName: enrichedUser.name,
-          specialty: enrichedUser.specialty || '',
-          phone: enrichedUser.phone,
-          address: enrichedUser.city || '',
-          showAvatarOnPdf: true,
-          defaultDepositPercent: 40,
-        },
-        portfolio: [],
-        clients: [],
-        quotes: [],
-        sites: [],
-        payments: [],
-        userQuotesCreated: 0,
-        isBlankMode: false,
-      };
-    });
-    setActiveTab('dashboard');
-    setSettingsOpen(false);
-    setUpgradeOpen(false);
-    setGuideOpen(false);
-    notify(t.auth.accountCreated);
-  };
-
   const handleLogout = () => {
+    hydratedArtisanIdRef.current = null;
+    setCcpPayments([]);
+    setArtisanLeads([]);
     setState((prev) => ({
-      ...prev,
-      isAuthenticated: false,
+      ...createInitialMemoryState(),
+      language: prev.language,
+      whatsappLang: prev.whatsappLang,
     }));
     setSettingsOpen(false);
     setUpgradeOpen(false);
@@ -819,107 +1183,112 @@ export default function App() {
     notify(t.auth.loggedOutToast);
   };
 
-  const handleSubmitPaymentProof = (payload: {
+  // CCP Payment Proof submission -> Supabase ccp_payments + app_users
+  const handleSubmitPaymentProof = async (payload: {
     planDays: PlanDurationDays;
+    amountDzd: number;
     email?: string;
     ccpReference?: string;
   }) => {
-    const today = formatTodayISO();
-    setState((prev) => {
-      const exists = prev.saasUsers.some((u) => u.id === prev.currentUserId);
-      const updatedUsers = exists
-        ? prev.saasUsers.map((u) =>
-            u.id === prev.currentUserId
-              ? {
-                  ...u,
-                  status: 'pending_verification' as const,
-                  planDays: payload.planDays,
-                  email: payload.email || u.email,
-                  ccpReference: payload.ccpReference || u.ccpReference,
-                  proofSubmittedAt: today,
-                }
-              : u
-          )
-        : [
-            {
-              ...getCurrentAccountUser(prev),
-              status: 'pending_verification' as const,
-              planDays: payload.planDays,
-              email: payload.email,
-              ccpReference: payload.ccpReference,
-              proofSubmittedAt: today,
-            },
-            ...prev.saasUsers,
-          ];
-      return { ...prev, saasUsers: updatedUsers };
+    const { user: updatedUser } = await submitCcpPaymentProof({
+      user: currentUser,
+      planDays: payload.planDays,
+      amountDzd: payload.amountDzd,
+      email: payload.email,
+      ccpReference: payload.ccpReference,
     });
+    setState((prev) => ({
+      ...prev,
+      saasUsers: prev.saasUsers.map((u) =>
+        u.id === updatedUser.id
+          ? { ...updatedUser, publishedItems: u.publishedItems }
+          : u
+      ),
+    }));
   };
 
-  const handleAdminActivateUser = (
+  // Super Admin review & subscription controls -> Supabase
+  const handleReviewCcpPayment = async (
+    payment: CcpPaymentRequest,
+    decision: 'approved' | 'rejected',
+    days: PlanDurationDays,
+    adminNote?: string
+  ) => {
+    const result = await reviewCcpPayment({
+      payment,
+      decision,
+      days,
+      adminNote,
+    });
+    setCcpPayments((prev) =>
+      prev.map((p) => (p.id === result.payment.id ? result.payment : p))
+    );
+    setState((prev) => ({
+      ...prev,
+      saasUsers: prev.saasUsers.map((u) =>
+        u.id === result.user.id ? result.user : u
+      ),
+    }));
+  };
+
+  const handleAdminActivateUser = async (
     userId: string,
     days: PlanDurationDays,
     ccpReference?: string
   ) => {
-    const today = formatTodayISO();
-    const expiresAt =
-      days === 'unlimited' ? undefined : addDaysToIsoDate(today, days);
+    const updatedUser = await updateAppUserSubscription({
+      userId,
+      status: 'active_pro',
+      planDays: days,
+      ccpReference,
+    });
     setState((prev) => ({
       ...prev,
       saasUsers: prev.saasUsers.map((u) =>
-        u.id === userId
-          ? {
-              ...u,
-              status: 'active_pro',
-              planDays: days,
-              ccpReference: ccpReference || u.ccpReference,
-              activatedAt: today,
-              expiresAt,
-            }
-          : u
+        u.id === updatedUser.id ? updatedUser : u
       ),
     }));
   };
 
-  const handleAdminSetPendingUser = (userId: string, ccpReference?: string) => {
-    const today = formatTodayISO();
+  const handleAdminSetPendingUser = async (
+    userId: string,
+    ccpReference?: string
+  ) => {
+    const updatedUser = await updateAppUserSubscription({
+      userId,
+      status: 'pending_verification',
+      ccpReference,
+    });
     setState((prev) => ({
       ...prev,
       saasUsers: prev.saasUsers.map((u) =>
-        u.id === userId
-          ? {
-              ...u,
-              status: 'pending_verification',
-              ccpReference: ccpReference || u.ccpReference,
-              proofSubmittedAt: u.proofSubmittedAt || today,
-            }
-          : u
+        u.id === updatedUser.id ? updatedUser : u
       ),
     }));
   };
 
-  const handleAdminResetUserToTest = (userId: string) => {
+  const handleAdminResetUserToTest = async (userId: string) => {
+    const updatedUser = await updateAppUserSubscription({
+      userId,
+      status: 'free_test',
+    });
     setState((prev) => ({
       ...prev,
       saasUsers: prev.saasUsers.map((u) =>
-        u.id === userId
-          ? {
-              ...u,
-              status: 'free_test',
-              activatedAt: undefined,
-              expiresAt: undefined,
-            }
-          : u
+        u.id === updatedUser.id ? updatedUser : u
       ),
-      userQuotesCreated:
-        userId === prev.currentUserId ? 0 : prev.userQuotesCreated,
     }));
   };
 
-  const handleAdminSuspendUser = (userId: string) => {
+  const handleAdminSuspendUser = async (userId: string) => {
+    const updatedUser = await updateAppUserSubscription({
+      userId,
+      status: 'expired',
+    });
     setState((prev) => ({
       ...prev,
       saasUsers: prev.saasUsers.map((u) =>
-        u.id === userId ? { ...u, status: 'expired' } : u
+        u.id === updatedUser.id ? updatedUser : u
       ),
     }));
   };
@@ -971,7 +1340,7 @@ export default function App() {
     state.profile.businessName.trim() || t.settings.newArtisanDisplayName;
   const displaySpecialty = state.profile.specialty.trim() || t.dashboard.subtitle;
 
-  // Standalone public client showcase mode (?view=portfolio / #/portfolio-public / ?p=...)
+  // Standalone public client showcase mode (?view=portfolio&id=... / ?p=...)
   if (publicRoute.isPublicMode) {
     return (
       <PublicPortfolioView
@@ -982,18 +1351,15 @@ export default function App() {
     );
   }
 
-  // Unauthenticated gate: Login / Register (Artisan, Client, or exact Super Admin)
+  // Unauthenticated gate: Supabase app_users login / register
   if (!state.isAuthenticated) {
     return (
       <>
         <OfflineBanner lang={state.language} />
         <AuthScreen
           lang={state.language}
-          users={state.saasUsers}
           onToggleLanguage={toggleLanguage}
-          onLoginSuperAdmin={handleLoginSuperAdmin}
-          onLoginUser={handleLoginUser}
-          onRegisterUser={handleRegisterUser}
+          onAuthenticated={handleAuthenticated}
         />
         <Toast message={toast} />
       </>
@@ -1008,8 +1374,12 @@ export default function App() {
         <SuperAdminView
           lang={state.language}
           users={state.saasUsers}
+          ccpPayments={ccpPayments}
           currentUserId={state.currentUserId}
+          isLoading={adminLoading}
+          onRefresh={refreshAdminData}
           onToggleLanguage={toggleLanguage}
+          onReviewPayment={handleReviewCcpPayment}
           onActivateUser={handleAdminActivateUser}
           onSetPendingUser={handleAdminSetPendingUser}
           onResetUserToTest={handleAdminResetUserToTest}
@@ -1028,7 +1398,8 @@ export default function App() {
       <>
         <OfflineBanner lang={state.language} />
         <ClientDirectoryView
-          state={state}
+          lang={state.language}
+          currentUser={currentUser}
           onToggleLanguage={toggleLanguage}
           onLogout={handleLogout}
           onNotify={notify}
@@ -1356,6 +1727,8 @@ export default function App() {
           {activeTab === 'dashboard' && (
             <DashboardView
               state={state}
+              leads={artisanLeads}
+              onUpdateLeadStatus={handleUpdateLeadStatus}
               prefillFromSite={portfolioPrefill}
               onConsumePrefill={consumePortfolioPrefill}
               onAddPortfolioItem={handleAddPortfolioItem}
@@ -1493,7 +1866,6 @@ export default function App() {
           onSaveProfile={handleSaveProfile}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onImportState={(next) => {
-            saveAppState(next);
             setState(next);
           }}
           onResetDemo={handleResetDemo}
@@ -1523,7 +1895,7 @@ export default function App() {
         />
       )}
 
-      {/* Freemium / Pro Upgrade Modal (CCP / BaridiMob proof flow) */}
+      {/* Freemium / Pro Upgrade Modal (Supabase ccp_payments proof flow) */}
       {upgradeOpen && (
         <UpgradeModal
           lang={state.language}

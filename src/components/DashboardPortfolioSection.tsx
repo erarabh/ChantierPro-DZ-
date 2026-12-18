@@ -15,13 +15,18 @@ import type {
   PortfolioStage,
 } from '../types';
 import { getTranslations } from '../i18n';
-import { FREE_PORTFOLIO_LIMIT } from '../data/seed';
+import { FREE_PORTFOLIO_LIMIT, PRO_PORTFOLIO_LIMIT } from '../data/seed';
 import { isStateProActive } from '../services/saas';
 import {
-  compressPortfolioImageToDataUrl,
   formatTodayISO,
   generateId,
 } from '../utils/format';
+import {
+  compressImage,
+  InvalidImageFileError,
+  PORTFOLIO_MAX_SIZE,
+  PORTFOLIO_QUALITY,
+} from '../utils/imageCompression';
 
 interface DashboardPortfolioSectionProps {
   state: AppState;
@@ -99,10 +104,17 @@ export const DashboardPortfolioSection: React.FC<
   }, [prefillFromSite, onConsumePrefill]);
 
   const isProActive = isStateProActive(state);
+  const portfolioLimit = isProActive ? PRO_PORTFOLIO_LIMIT : FREE_PORTFOLIO_LIMIT;
+  const clampedCount = Math.min(userCreatedCount, portfolioLimit);
+  const isAtQuota = userCreatedCount >= portfolioLimit;
 
   const handleOpenAdd = () => {
     if (!isProActive && userCreatedCount >= FREE_PORTFOLIO_LIMIT) {
       onQuotaExceeded();
+      return;
+    }
+    if (isProActive && userCreatedCount >= PRO_PORTFOLIO_LIMIT) {
+      onNotify(t.portfolio.proLimitReached(PRO_PORTFOLIO_LIMIT));
       return;
     }
     setEditingItem(null);
@@ -131,10 +143,18 @@ export const DashboardPortfolioSection: React.FC<
     if (!file) return;
     setIsCompressing(true);
     try {
-      const compressed = await compressPortfolioImageToDataUrl(file);
+      const compressed = await compressImage(
+        file,
+        PORTFOLIO_MAX_SIZE,
+        PORTFOLIO_QUALITY
+      );
       setImageUrl(compressed);
-    } catch {
-      onNotify(t.settings.avatarError);
+    } catch (err) {
+      onNotify(
+        err instanceof InvalidImageFileError
+          ? t.settings.notAnImageError
+          : t.settings.avatarError
+      );
     } finally {
       setIsCompressing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -185,16 +205,22 @@ export const DashboardPortfolioSection: React.FC<
             <Images className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-base font-bold text-[#1E293B]">
-              {t.portfolio.title}
-            </h2>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+              <h2 className="text-base font-bold text-[#1E293B]">
+                {t.portfolio.title}
+              </h2>
+              <span
+                className={`text-xs font-bold tabular-nums ${
+                  isAtQuota ? 'text-amber-700' : 'text-[#C2410C]'
+                }`}
+              >
+                {t.portfolio.photoCounter(clampedCount, portfolioLimit)}
+              </span>
+            </div>
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
               {isProActive
-                ? `${t.saas.proActiveLifetime} (${userCreatedCount})`
-                : t.portfolio.limitBanner(
-                    Math.min(userCreatedCount, FREE_PORTFOLIO_LIMIT),
-                    FREE_PORTFOLIO_LIMIT
-                  )}
+                ? t.portfolio.proLimitBanner(clampedCount, PRO_PORTFOLIO_LIMIT)
+                : t.portfolio.limitBanner(clampedCount, FREE_PORTFOLIO_LIMIT)}
             </p>
           </div>
         </div>
@@ -202,7 +228,11 @@ export const DashboardPortfolioSection: React.FC<
         <button
           type="button"
           onClick={handleOpenAdd}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          className={`min-h-[44px] px-4 py-2 rounded-xl text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+            isProActive && isAtQuota
+              ? 'bg-slate-400 hover:bg-slate-500'
+              : 'bg-[#F97316] hover:bg-[#EA580C]'
+          }`}
         >
           <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
           <span>{t.portfolio.addButton}</span>
@@ -225,6 +255,8 @@ export const DashboardPortfolioSection: React.FC<
                 <img
                   src={item.imageUrl}
                   alt={item.title}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onClick={() => setLightboxUrl(item.imageUrl)}
                   className="w-full h-full object-cover cursor-pointer"
@@ -314,13 +346,32 @@ export const DashboardPortfolioSection: React.FC<
                       alt={title || 'Aperçu'}
                       className="w-full h-full object-cover"
                     />
+                    {isCompressing && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="absolute inset-0 bg-slate-900/65 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2 text-white text-xs font-semibold"
+                      >
+                        <Loader2 className="w-6 h-6 animate-spin text-[#F97316]" />
+                        <span>{t.common.optimizingPhoto}</span>
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="absolute bottom-2.5 end-2.5 min-h-[36px] px-3 rounded-lg bg-slate-900/80 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      disabled={isCompressing}
+                      className="absolute bottom-2.5 end-2.5 min-h-[36px] px-3 rounded-lg bg-slate-900/80 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>{t.settings.changeAvatar}</span>
+                      {isCompressing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isCompressing
+                          ? t.common.optimizingPhoto
+                          : t.settings.changeAvatar}
+                      </span>
                     </button>
                   </div>
                 ) : (
@@ -328,14 +379,18 @@ export const DashboardPortfolioSection: React.FC<
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isCompressing}
-                    className="w-full min-h-[112px] rounded-xl border-2 border-dashed border-slate-300 hover:border-[#F97316] bg-slate-50 text-slate-600 flex flex-col items-center justify-center gap-2 text-xs font-semibold cursor-pointer transition-colors"
+                    className="w-full min-h-[112px] rounded-xl border-2 border-dashed border-slate-300 hover:border-[#F97316] disabled:opacity-80 bg-slate-50 text-slate-600 flex flex-col items-center justify-center gap-2 text-xs font-semibold cursor-pointer transition-colors"
                   >
                     {isCompressing ? (
                       <Loader2 className="w-6 h-6 animate-spin text-[#F97316]" />
                     ) : (
                       <Camera className="w-6 h-6 text-[#F97316]" />
                     )}
-                    <span>{t.portfolio.pickPhoto}</span>
+                    <span>
+                      {isCompressing
+                        ? t.common.optimizingPhoto
+                        : t.portfolio.pickPhoto}
+                    </span>
                   </button>
                 )}
               </div>

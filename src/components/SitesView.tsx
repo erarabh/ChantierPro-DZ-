@@ -11,6 +11,7 @@ import {
   Square,
   ShoppingCart,
   Images,
+  Loader2,
 } from 'lucide-react';
 import type {
   AppState,
@@ -24,12 +25,17 @@ import { getTranslations } from '../i18n';
 import {
   buildShoppingListWhatsAppUrl,
   calcQuoteTotals,
-  compressImageToDataUrl,
   formatDate,
   formatDZD,
   formatTodayISO,
   generateId,
 } from '../utils/format';
+import {
+  compressImage,
+  InvalidImageFileError,
+  PORTFOLIO_MAX_SIZE,
+  PORTFOLIO_QUALITY,
+} from '../utils/imageCompression';
 import { VoiceInputButton } from './VoiceInputButton';
 
 interface SitesViewProps {
@@ -76,6 +82,7 @@ export const SitesView: React.FC<SitesViewProps> = ({
 
   // Photo upload stage
   const [photoStage, setPhotoStage] = useState<SitePhoto['stage']>('before');
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -185,8 +192,13 @@ export const SitesView: React.FC<SitesViewProps> = ({
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedSite) return;
+    setIsCompressingPhoto(true);
     try {
-      const dataUrl = await compressImageToDataUrl(file, 800, 0.68);
+      const dataUrl = await compressImage(
+        file,
+        PORTFOLIO_MAX_SIZE,
+        PORTFOLIO_QUALITY
+      );
       const photo: SitePhoto = {
         id: generateId('pho'),
         dataUrl,
@@ -199,13 +211,16 @@ export const SitesView: React.FC<SitesViewProps> = ({
         photos: [photo, ...selectedSite.photos],
       });
       onNotify(state.language === 'ar' ? 'تمت إضافة الصورة.' : 'Photo ajoutée.');
-    } catch {
+    } catch (err) {
       onNotify(
-        state.language === 'ar'
+        err instanceof InvalidImageFileError
+          ? t.settings.notAnImageError
+          : state.language === 'ar'
           ? 'تعذر تحميل الصورة.'
           : 'Impossible de charger cette image.'
       );
     } finally {
+      setIsCompressingPhoto(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -732,10 +747,19 @@ export const SitesView: React.FC<SitesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#1E293B] text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      disabled={isCompressingPhoto}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-65 text-[#1E293B] text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <Camera className="w-4 h-4" />
-                      <span>{t.sites.addPhoto}</span>
+                      {isCompressingPhoto ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#F97316]" />
+                      ) : (
+                        <Camera className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isCompressingPhoto
+                          ? t.common.optimizingPhoto
+                          : t.sites.addPhoto}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -752,6 +776,8 @@ export const SitesView: React.FC<SitesViewProps> = ({
                         <img
                           src={photo.dataUrl}
                           alt={photo.caption}
+                          loading="lazy"
+                          decoding="async"
                           onClick={() => setLightboxUrl(photo.dataUrl)}
                           className="w-full h-full object-cover cursor-pointer"
                         />

@@ -22,10 +22,15 @@ import {
   isSubscriptionActivePro,
 } from '../services/saas';
 import {
-  compressSquareAvatarToDataUrl,
   formatTodayISO,
   getProfilePhoto,
 } from '../utils/format';
+import {
+  AVATAR_MAX_SIZE,
+  AVATAR_QUALITY,
+  compressImage,
+  InvalidImageFileError,
+} from '../utils/imageCompression';
 import { ArtisanAvatar } from './ArtisanAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -97,7 +102,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!file) return;
     setAvatarLoading(true);
     try {
-      const compressed = await compressSquareAvatarToDataUrl(file);
+      const compressed = await compressImage(
+        file,
+        AVATAR_MAX_SIZE,
+        AVATAR_QUALITY
+      );
       setPhoto(compressed);
       setShowAvatarOnPdf(true);
       onUpdateProfilePatch({
@@ -106,8 +115,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         showAvatarOnPdf: true,
       });
       onNotify(t.settings.avatarSuccess);
-    } catch {
-      onNotify(t.settings.avatarError);
+    } catch (err) {
+      onNotify(
+        err instanceof InvalidImageFileError
+          ? t.settings.notAnImageError
+          : t.settings.avatarError
+      );
     } finally {
       setAvatarLoading(false);
       if (avatarInputRef.current) avatarInputRef.current.value = '';
@@ -196,26 +209,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const importedPhoto =
           importedProfile.photo || importedProfile.avatarDataUrl || undefined;
         onImportState({
-          isAuthenticated:
-            typeof parsed.isAuthenticated === 'boolean'
-              ? parsed.isAuthenticated
-              : state.isAuthenticated,
-          activeSpace:
-            parsed.activeSpace === 'super_admin' ||
-            parsed.activeSpace === 'particulier' ||
-            parsed.activeSpace === 'artisan'
-              ? parsed.activeSpace
-              : state.activeSpace,
-          userRole:
-            parsed.userRole === 'particulier' ? 'particulier' : state.userRole,
-          currentUserId:
-            typeof parsed.currentUserId === 'string' && parsed.currentUserId.trim()
-              ? parsed.currentUserId
-              : state.currentUserId,
-          saasUsers:
-            Array.isArray(parsed.saasUsers) && parsed.saasUsers.length > 0
-              ? parsed.saasUsers
-              : state.saasUsers,
+          isAuthenticated: state.isAuthenticated,
+          activeSpace: state.activeSpace,
+          userRole: state.userRole,
+          currentUserId: state.currentUserId,
+          saasUsers: state.saasUsers,
           profile: {
             businessName: importedProfile.businessName ?? '',
             specialty: importedProfile.specialty ?? '',
@@ -367,20 +365,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ) : (
                         <Camera className="w-3.5 h-3.5 shrink-0" />
                       )}
-                      <span>{t.settings.uploadAvatar}</span>
+                      <span>
+                        {avatarLoading
+                          ? t.common.optimizingPhoto
+                          : t.settings.uploadAvatar}
+                      </span>
                     </button>
 
                     {photo && (
                       <button
                         type="button"
                         onClick={handleRemoveAvatar}
-                        className="min-h-[38px] px-2.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        disabled={avatarLoading}
+                        className="min-h-[38px] px-2.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 disabled:opacity-50 text-red-600 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
                         <span>{t.settings.removeAvatar}</span>
                       </button>
                     )}
                   </div>
+                  {avatarLoading && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="text-[11px] font-medium text-[#C2410C] flex items-center gap-1.5"
+                    >
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      <span>{t.common.optimizingPhoto}</span>
+                    </p>
+                  )}
                 </div>
               </div>
 

@@ -245,10 +245,14 @@ export async function loadPublicPortfolio(
       return decoded;
     }
 
-    // 2. Cloud ID lookup hook (Supabase / Firebase ready)
-    // Example future implementation:
-    // const cloudRes = await fetch(`/api/public-portfolio/${encodeURIComponent(trimmed)}`);
-    // if (cloudRes.ok) return { ...(await cloudRes.json()), source: 'cloud', verified: true };
+    // 2. Cloud ID lookup via Supabase (app_users + portfolio_items)
+    try {
+      const { fetchPublicPortfolioByArtisanId } = await import('./supabaseService');
+      const cloudData = await fetchPublicPortfolioByArtisanId(trimmed);
+      if (cloudData) return cloudData;
+    } catch {
+      // Fallback safely when offline or unconfigured
+    }
     return null;
   }
 
