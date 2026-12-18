@@ -7,7 +7,7 @@ create extension if not exists pgcrypto;
 
 -- 1. Table des utilisateurs (Artisan, Particulier, Super Admin)
 create table if not exists public.app_users (
-  id text primary key,
+  id uuid primary key default gen_random_uuid(),
   username text not null unique,
   phone text not null,
   password_hash text not null,
@@ -31,7 +31,7 @@ create index if not exists idx_app_users_status on public.app_users (subscriptio
 -- 2. Table des preuves / demandes de paiement CCP & BaridiMob
 create table if not exists public.ccp_payments (
   id text primary key,
-  user_id text not null references public.app_users(id) on delete cascade,
+  user_id uuid not null references public.app_users(id) on delete cascade,
   username text not null,
   user_name text,
   user_phone text not null,
@@ -52,7 +52,7 @@ create index if not exists idx_ccp_payments_user_id on public.ccp_payments (user
 -- 3. Table des réalisations portfolio (photos stockées dans le bucket "portfolios")
 create table if not exists public.portfolio_items (
   id text primary key,
-  artisan_id text not null references public.app_users(id) on delete cascade,
+  artisan_id uuid not null references public.app_users(id) on delete cascade,
   title text not null,
   category text not null
     check (category in ('plumbing', 'electricity', 'painting', 'tiling', 'masonry')),
@@ -69,7 +69,7 @@ create index if not exists idx_portfolio_items_artisan on public.portfolio_items
 
 -- 4. Table des espaces de travail artisan (clients, devis, chantiers, paiements, catalogue)
 create table if not exists public.artisan_workspaces (
-  artisan_id text primary key references public.app_users(id) on delete cascade,
+  artisan_id uuid primary key references public.app_users(id) on delete cascade,
   workspace_data jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
@@ -77,9 +77,9 @@ create table if not exists public.artisan_workspaces (
 -- 5. Table des demandes de devis clients (leads)
 create table if not exists public.lead_requests (
   id text primary key,
-  artisan_id text references public.app_users(id) on delete set null,
+  artisan_id uuid references public.app_users(id) on delete set null,
   artisan_name text,
-  client_user_id text references public.app_users(id) on delete set null,
+  client_user_id uuid references public.app_users(id) on delete set null,
   client_name text not null,
   client_phone text not null,
   specialty text not null,
@@ -162,10 +162,9 @@ create policy "lead_requests_anon_all" on public.lead_requests for all using (tr
 --          '<VOTRE_MOT_DE_PASSE>'::text as pwd
 -- )
 -- insert into public.app_users (
---   id, username, phone, password_hash, role, subscription_status, plan_code, full_name, activated_at, activated_by
+--   username, phone, password_hash, role, subscription_status, plan_code, full_name, activated_at, activated_by
 -- )
 -- select
---   'SA-DZ-0001',
 --   'Rabeh',
 --   '0554889458',
 --   'sha256$' || salt || '$' || encode(digest(salt || ':' || pwd, 'sha256'), 'hex'),

@@ -74,7 +74,7 @@ export function getCurrentAccountUser(
   const found = state.saasUsers.find((u) => u.id === state.currentUserId);
   if (found) return found;
   return {
-    id: state.currentUserId || 'USR-DZ-1001',
+    id: state.currentUserId || '',
     username: state.profile.businessName || 'artisan',
     password: '',
     role: state.userRole,

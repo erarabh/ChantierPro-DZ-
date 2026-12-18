@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Briefcase,
@@ -25,6 +25,7 @@ import {
 import {
   AuthServiceError,
   claimInitialSuperAdmin,
+  hasExistingSuperAdmin,
   loginWithSupabase,
   registerWithSupabase,
 } from '../services/supabaseService';
@@ -53,9 +54,34 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // One-time bootstrap panel when zero super_admin rows exist yet in Supabase
+  // One-time bootstrap panel — strictly hidden whenever a super_admin row already exists
+  const [superAdminExists, setSuperAdminExists] = useState(true);
   const [adminSetupNeeded, setAdminSetupNeeded] = useState(false);
   const [adminSetupPassword, setAdminSetupPassword] = useState('');
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let cancelled = false;
+    hasExistingSuperAdmin()
+      .then((exists) => {
+        if (!cancelled) {
+          setSuperAdminExists(exists);
+          if (exists) {
+            setAdminSetupNeeded(false);
+          }
+        }
+      })
+      .catch(() => {
+        // Keep setup hidden on network/RLS errors
+        if (!cancelled) {
+          setSuperAdminExists(true);
+          setAdminSetupNeeded(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,9 +120,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     } catch (err) {
       if (err instanceof AuthServiceError) {
         if (err.code === 'setup_needed') {
-          setAdminSetupNeeded(true);
-          setAdminSetupPassword(password);
-          setError(null);
+          if (!superAdminExists) {
+            setAdminSetupNeeded(true);
+            setAdminSetupPassword(password);
+            setError(null);
+          } else {
+            setAdminSetupNeeded(false);
+            setError(t.auth.invalidCredentials);
+          }
         } else if (err.code === 'not_configured') {
           setError(t.auth.supabaseMissingDesc);
         } else if (err.code === 'invalid_credentials') {

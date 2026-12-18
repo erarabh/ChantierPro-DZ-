@@ -150,8 +150,8 @@ function syncArtisanToSaasUsers(
     u.id === userId && u.role === 'artisan'
       ? {
           ...u,
-          name: businessName || u.full_name || u.name,
-          full_name: businessName || u.full_name || u.name,
+          name: businessName || u.full_name || u.username,
+          full_name: businessName || u.full_name || u.username,
           phone: phone || u.phone,
           specialty: specialty || u.specialty,
           city: city || u.city,

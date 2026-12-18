@@ -32,7 +32,6 @@ import {
 } from '../utils/imageCompression';
 import {
   addDaysToIsoDate,
-  generateSaasUserId,
   isSubscriptionActivePro,
   normalizePhoneDigits,
   SUPER_ADMIN_CONTACT,
@@ -115,16 +114,27 @@ export async function hashPassword(password: string): Promise<string> {
   return `sha256$${salt}$${bytesToHex(new Uint8Array(digest))}`;
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return bytesToHex(new Uint8Array(digest));
+}
+
 async function verifyPasswordHash(password: string, stored: string): Promise<boolean> {
   if (!stored || !password) return false;
-  if (stored.startsWith('sha256$')) {
-    const parts = stored.split('$');
+  const trimmedStored = stored.trim();
+  if (trimmedStored.startsWith('sha256$')) {
+    const parts = trimmedStored.split('$');
     if (parts.length !== 3) return false;
     const [, salt, expectedHex] = parts;
-    const data = new TextEncoder().encode(`${salt}:${password}`);
-    const digest = await crypto.subtle.digest('SHA-256', data);
-    const actualHex = bytesToHex(new Uint8Array(digest));
-    return timingSafeEqualStr(actualHex, expectedHex);
+    const actualHex = await sha256Hex(`${salt}:${password}`);
+    return timingSafeEqualStr(actualHex, expectedHex.toLowerCase());
+  }
+  // Support raw SHA-256 hex (e.g. PostgreSQL pgcrypto encode(digest(pwd, 'sha256'), 'hex') or bytea '\x...')
+  const normalizedHex = trimmedStored.replace(/^\\x/i, '').toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(normalizedHex)) {
+    const actualHex = await sha256Hex(password);
+    return timingSafeEqualStr(actualHex, normalizedHex);
   }
   return false;
 }
@@ -172,7 +182,10 @@ function mapAppUserRow(row: AppUserRow): AccountUser {
     specialtyOrCity: [specialty, wilaya].filter(Boolean).join(' · '),
     phone: row.phone,
     photo: isSafeDisplayUrl(row.avatar_url),
-    status: row.subscription_status || 'free_test',
+    status:
+      (row.subscription_status as string) === 'active'
+        ? 'active_pro'
+        : row.subscription_status || 'free_test',
     planDays: parsePlanDays(row.plan_code),
     activatedAt: row.activated_at || undefined,
     activatedBy: row.activated_by || undefined,
@@ -292,6 +305,21 @@ export class AuthServiceError extends Error {
   }
 }
 
+export async function hasExistingSuperAdmin(): Promise<boolean> {
+  if (!isSupabaseConfigured) return true;
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('app_users')
+    .select('id, username, phone, role')
+    .eq('role', 'super_admin')
+    .limit(1);
+  if (error) {
+    // Fail safe: never show the initial setup screen if the check fails
+    throw new AuthServiceError('network', error.message || 'Erreur de vérification Super Admin.');
+  }
+  return Array.isArray(data) && data.length > 0;
+}
+
 export async function loginWithSupabase(
   username: string,
   phone: string,
@@ -325,20 +353,23 @@ export async function loginWithSupabase(
   const matched = rows.find((r) => normalizePhoneDigits(r.phone) === phoneDigits);
 
   if (!matched) {
-    // Allow one-time Super Admin bootstrap only when no super_admin row exists yet
+    // Allow one-time Super Admin bootstrap only when NO super_admin row exists in app_users
     const matchesAdminIdentity =
-      cleanUser === SUPER_ADMIN_CONTACT.username &&
+      cleanUser.toLowerCase() === SUPER_ADMIN_CONTACT.username.toLowerCase() &&
       phoneDigits === SUPER_ADMIN_CONTACT.phone;
     if (matchesAdminIdentity) {
-      const { count } = await client
-        .from('app_users')
-        .select('id', { count: 'exact', head: true })
-        .eq('role', 'super_admin');
-      if ((count ?? 0) === 0) {
-        throw new AuthServiceError(
-          'setup_needed',
-          'Aucun compte Super Admin trouvé. Créez le mot de passe initial ci-dessous.'
-        );
+      try {
+        const exists = await hasExistingSuperAdmin();
+        if (!exists) {
+          throw new AuthServiceError(
+            'setup_needed',
+            'Aucun compte Super Admin trouvé. Créez le mot de passe initial ci-dessous.'
+          );
+        }
+      } catch (err) {
+        if (err instanceof AuthServiceError && err.code === 'setup_needed') {
+          throw err;
+        }
       }
     }
     throw new AuthServiceError('invalid_credentials', 'Identifiants invalides.');
@@ -360,14 +391,8 @@ export async function claimInitialSuperAdmin(password: string): Promise<AccountU
       'Choisissez un mot de passe d’au moins 6 caractères.'
     );
   }
-  const { count, error: countErr } = await client
-    .from('app_users')
-    .select('id', { count: 'exact', head: true })
-    .eq('role', 'super_admin');
-  if (countErr) {
-    throw new AuthServiceError('network', countErr.message);
-  }
-  if ((count ?? 0) > 0) {
+  const exists = await hasExistingSuperAdmin();
+  if (exists) {
     throw new AuthServiceError(
       'duplicate',
       'Le compte Super Admin est déjà initialisé.'
@@ -379,7 +404,6 @@ export async function claimInitialSuperAdmin(password: string): Promise<AccountU
   const { data, error } = await client
     .from('app_users')
     .insert({
-      id: 'SA-DZ-0001',
       username: SUPER_ADMIN_CONTACT.username,
       phone: SUPER_ADMIN_CONTACT.phone,
       password_hash: passwordHash,
@@ -450,7 +474,6 @@ export async function registerWithSupabase(params: {
     throw new AuthServiceError('duplicate', 'Cet identifiant ou téléphone existe déjà.');
   }
 
-  const id = generateSaasUserId();
   const passwordHash = await hashPassword(params.password);
   const cleanFullName = params.fullName?.trim() || cleanUser;
   const cleanSpecialty = params.role === 'artisan' ? params.specialty?.trim() || null : null;
@@ -459,7 +482,6 @@ export async function registerWithSupabase(params: {
   const { data, error } = await client
     .from('app_users')
     .insert({
-      id,
       username: cleanUser,
       phone: cleanPhone,
       password_hash: passwordHash,
@@ -485,9 +507,11 @@ export async function registerWithSupabase(params: {
     throw new AuthServiceError('network', error?.message || 'Inscription impossible.');
   }
 
+  const createdUser = mapAppUserRow(data as AppUserRow);
+
   if (params.role === 'artisan') {
     await client.from('artisan_workspaces').upsert({
-      artisan_id: id,
+      artisan_id: createdUser.id,
       workspace_data: {
         profile: {
           businessName: cleanFullName,
@@ -507,7 +531,7 @@ export async function registerWithSupabase(params: {
     });
   }
 
-  return mapAppUserRow(data as AppUserRow);
+  return createdUser;
 }
 
 // ============================================================
@@ -549,7 +573,7 @@ export async function submitCcpPaymentProof(params: {
       id: paymentId,
       user_id: params.user.id,
       username: params.user.username,
-      user_name: params.user.full_name || params.user.name || params.user.username,
+      user_name: params.user.full_name || params.user.username,
       user_phone: params.user.phone,
       user_email: params.email || params.user.email || null,
       plan_days: serializePlanDays(params.planDays) || '30',
