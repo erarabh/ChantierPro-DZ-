@@ -528,9 +528,8 @@ export async function registerWithSupabase(params: {
   const createdUser = mapAppUserRow(data as AppUserRow);
 
   if (params.role === 'artisan') {
-    await client.from('artisan_workspaces').upsert({
-      artisan_id: createdUser.id,
-      workspace_data: {
+    try {
+      await saveArtisanWorkspace(createdUser.id, {
         profile: {
           businessName: cleanFullName,
           specialty: cleanSpecialty || '',
@@ -543,10 +542,15 @@ export async function registerWithSupabase(params: {
         quotes: [],
         sites: [],
         payments: [],
+        catalog: [],
         userQuotesCreated: 0,
-      },
-      updated_at: new Date().toISOString(),
-    });
+        isBlankMode: false,
+        language: 'fr',
+        whatsappLang: 'fr',
+      });
+    } catch {
+      // Non-fatal: workspace will be initialized on first artisan mutation
+    }
   }
 
   return createdUser;
@@ -945,22 +949,112 @@ export interface PersistedWorkspaceData {
   isBlankMode?: boolean;
   language?: Language;
   whatsappLang?: WhatsAppLang;
+  projects?: Site[];
+  expenses?: unknown[];
+  reminders?: unknown[];
+  updatedAt?: string;
+}
+
+function buildEmptyReconstructedWorkspace(
+  updatedAt?: string | null
+): PersistedWorkspaceData {
+  return {
+    clients: [],
+    quotes: [],
+    sites: [],
+    projects: [],
+    expenses: [],
+    reminders: [],
+    payments: [],
+    updatedAt: updatedAt || undefined,
+  };
+}
+
+function reconstructWorkspaceFromColumns(
+  row: Record<string, unknown>
+): PersistedWorkspaceData {
+  const clients = Array.isArray(row.clients) ? (row.clients as Client[]) : [];
+  const quotes = Array.isArray(row.quotes) ? (row.quotes as Quote[]) : [];
+  const projects = Array.isArray(row.projects) ? (row.projects as Site[]) : [];
+  const expenses = Array.isArray(row.expenses) ? row.expenses : [];
+  const reminders = Array.isArray(row.reminders) ? row.reminders : [];
+  const updatedAt =
+    typeof row.updated_at === 'string' ? row.updated_at : undefined;
+
+  return {
+    clients,
+    quotes,
+    sites: projects,
+    projects,
+    expenses,
+    reminders,
+    payments: [],
+    updatedAt,
+  };
 }
 
 export async function fetchArtisanWorkspace(
   artisanId: string
 ): Promise<PersistedWorkspaceData | null> {
   const client = getSupabaseClient();
-  const { data, error } = await client
-    .from('artisan_workspaces')
-    .select('workspace_data')
-    .eq('artisan_id', artisanId)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!data || !data.workspace_data || typeof data.workspace_data !== 'object') {
-    return null;
+  try {
+    const { data, error } = await client
+      .from('artisan_workspaces')
+      .select('*')
+      .eq('artisan_id', artisanId)
+      .maybeSingle();
+
+    if (error) {
+      console.error('[artisan_workspaces fetch fallback]', error.message);
+      return buildEmptyReconstructedWorkspace();
+    }
+    if (!data || typeof data !== 'object') {
+      return buildEmptyReconstructedWorkspace();
+    }
+
+    const row = data as Record<string, unknown>;
+    if (
+      row.workspace_data &&
+      typeof row.workspace_data === 'object' &&
+      !Array.isArray(row.workspace_data)
+    ) {
+      const ws = row.workspace_data as PersistedWorkspaceData;
+      return {
+        ...ws,
+        clients: Array.isArray(ws.clients)
+          ? ws.clients
+          : Array.isArray(row.clients)
+          ? (row.clients as Client[])
+          : [],
+        quotes: Array.isArray(ws.quotes)
+          ? ws.quotes
+          : Array.isArray(row.quotes)
+          ? (row.quotes as Quote[])
+          : [],
+        sites: Array.isArray(ws.sites)
+          ? ws.sites
+          : Array.isArray(row.projects)
+          ? (row.projects as Site[])
+          : [],
+        projects: Array.isArray(row.projects)
+          ? (row.projects as Site[])
+          : Array.isArray(ws.sites)
+          ? ws.sites
+          : [],
+        expenses: Array.isArray(row.expenses) ? row.expenses : ws.expenses || [],
+        reminders: Array.isArray(row.reminders)
+          ? row.reminders
+          : ws.reminders || [],
+        updatedAt:
+          typeof row.updated_at === 'string' ? row.updated_at : ws.updatedAt,
+      };
+    }
+
+    return reconstructWorkspaceFromColumns(row);
+  } catch (err) {
+    console.error('[artisan_workspaces fetch exception]', err);
+    return buildEmptyReconstructedWorkspace();
   }
-  return data.workspace_data as PersistedWorkspaceData;
 }
 
 export async function saveArtisanWorkspace(
@@ -980,6 +1074,7 @@ export async function saveArtisanWorkspace(
   >
 ): Promise<void> {
   const client = getSupabaseClient();
+  const updatedAt = new Date().toISOString();
   const payload: PersistedWorkspaceData = {
     profile: state.profile,
     clients: state.clients,
@@ -996,8 +1091,26 @@ export async function saveArtisanWorkspace(
   const { error } = await client.from('artisan_workspaces').upsert({
     artisan_id: artisanId,
     workspace_data: payload,
-    updated_at: new Date().toISOString(),
+    updated_at: updatedAt,
   });
+
+  if (error && /workspace_data/i.test(error.message || '')) {
+    const flatExpenses = state.sites.flatMap((s) =>
+      Array.isArray(s.expenses) ? s.expenses : []
+    );
+    const { error: flatErr } = await client.from('artisan_workspaces').upsert({
+      artisan_id: artisanId,
+      clients: state.clients,
+      quotes: state.quotes,
+      projects: state.sites,
+      expenses: flatExpenses,
+      reminders: [],
+      updated_at: updatedAt,
+    });
+    if (flatErr) throw new Error(flatErr.message);
+    return;
+  }
+
   if (error) throw new Error(error.message);
 }
 

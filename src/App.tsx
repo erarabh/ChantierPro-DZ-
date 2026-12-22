@@ -513,17 +513,26 @@ export default function App() {
       let remoteLeads: LeadRequest[] = [];
 
       if (isSupabaseConfigured) {
-        try {
-          const [ws, items, leads] = await Promise.all([
-            fetchArtisanWorkspace(user.id),
-            fetchPortfolioItems(user.id),
-            fetchArtisanLeads(user.id),
-          ]);
-          remoteWorkspace = ws;
-          remotePortfolio = items;
-          remoteLeads = leads;
-        } catch (err) {
-          notify(err instanceof Error ? err.message : t.auth.networkError);
+        const [wsRes, itemsRes, leadsRes] = await Promise.allSettled([
+          fetchArtisanWorkspace(user.id),
+          fetchPortfolioItems(user.id),
+          fetchArtisanLeads(user.id),
+        ]);
+
+        if (wsRes.status === 'fulfilled') {
+          remoteWorkspace = wsRes.value;
+        }
+        if (itemsRes.status === 'fulfilled') {
+          remotePortfolio = itemsRes.value;
+        } else {
+          notify(
+            itemsRes.reason instanceof Error
+              ? itemsRes.reason.message
+              : t.auth.networkError
+          );
+        }
+        if (leadsRes.status === 'fulfilled') {
+          remoteLeads = leadsRes.value;
         }
       }
 
