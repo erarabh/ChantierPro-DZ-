@@ -19,7 +19,6 @@ import { FREE_PORTFOLIO_LIMIT, PRO_PORTFOLIO_LIMIT } from '../data/seed';
 import { isStateProActive } from '../services/saas';
 import {
   formatTodayISO,
-  generateId,
 } from '../utils/format';
 import {
   compressImage,
@@ -178,8 +177,13 @@ export const DashboardPortfolioSection: React.FC<
       return;
     }
 
+    const localTempId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `00000000-0000-4000-8000-${Date.now().toString(16).padStart(12, '0').slice(-12)}`;
+
     const item: PortfolioItem = {
-      id: generateId('port'),
+      id: localTempId,
       title: title.trim(),
       category,
       wilaya,

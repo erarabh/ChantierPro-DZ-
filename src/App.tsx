@@ -1123,7 +1123,7 @@ export default function App() {
               storagePath: uploaded.storagePath,
             };
           }
-          const persisted = await upsertPortfolioItemInDb(userId, finalItem);
+          const persisted = await upsertPortfolioItemInDb(userId, finalItem, 'insert');
           const mergedItem: PortfolioItem = { ...persisted, stage: finalItem.stage };
           setState((prev) => {
             const nextPortfolio = prev.portfolio.map((p) =>
@@ -1203,7 +1203,7 @@ export default function App() {
               storagePath: uploaded.storagePath,
             };
           }
-          const persisted = await upsertPortfolioItemInDb(userId, finalItem);
+          const persisted = await upsertPortfolioItemInDb(userId, finalItem, 'update');
           const mergedItem: PortfolioItem = { ...persisted, stage: finalItem.stage };
           setState((prev) => {
             const nextPortfolio = prev.portfolio.map((p) =>
@@ -1245,7 +1245,7 @@ export default function App() {
     notify(t.portfolio.deletedSuccess);
 
     if (isSupabaseConfigured && target) {
-      deletePortfolioItemInDb(itemId, target.storagePath).catch((err) => {
+      deletePortfolioItemInDb(itemId, target.storagePath, target.imageUrl).catch((err) => {
         notify(err instanceof Error ? err.message : t.auth.networkError);
       });
     }
@@ -1336,7 +1336,7 @@ export default function App() {
     if (isSupabaseConfigured && state.currentUserId) {
       void updateAppUserProfile(state.currentUserId, emptyProfile).catch(() => {});
       for (const item of existingItems) {
-        void deletePortfolioItemInDb(item.id, item.storagePath).catch(() => {});
+        void deletePortfolioItemInDb(item.id, item.storagePath, item.imageUrl).catch(() => {});
       }
     }
 

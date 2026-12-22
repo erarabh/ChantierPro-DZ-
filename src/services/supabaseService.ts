@@ -837,7 +837,8 @@ export async function fetchPortfolioItems(artisanId: string): Promise<PortfolioI
 
 export async function upsertPortfolioItemInDb(
   artisanId: string,
-  item: PortfolioItem
+  item: PortfolioItem,
+  mode: 'insert' | 'update' = 'update'
 ): Promise<PortfolioItem> {
   if (!item.imageUrl || item.imageUrl.startsWith('data:')) {
     throw new Error(
@@ -858,18 +859,41 @@ export async function upsertPortfolioItemInDb(
     is_published: item.isPublished !== false,
   };
 
-  const query = isUuid(item.id)
-    ? client
-        .from('portfolio_items')
-        .update(payload)
-        .eq('id', item.id)
-        .select('*')
-        .single()
-    : client
-        .from('portfolio_items')
-        .insert(payload)
-        .select('*')
-        .single();
+  let query;
+  if (mode === 'insert') {
+    query = client
+      .from('portfolio_items')
+      .insert(payload)
+      .select('*')
+      .single();
+  } else if (isUuid(item.id)) {
+    query = client
+      .from('portfolio_items')
+      .update(payload)
+      .eq('id', item.id)
+      .select('*')
+      .single();
+  } else if (item.storagePath) {
+    query = client
+      .from('portfolio_items')
+      .update(payload)
+      .eq('storage_path', item.storagePath)
+      .select('*')
+      .single();
+  } else if (item.imageUrl && !item.imageUrl.startsWith('data:')) {
+    query = client
+      .from('portfolio_items')
+      .update(payload)
+      .eq('image_url', item.imageUrl)
+      .select('*')
+      .single();
+  } else {
+    query = client
+      .from('portfolio_items')
+      .insert(payload)
+      .select('*')
+      .single();
+  }
 
   const { data, error } = await query;
   if (error || !data) {
@@ -880,10 +904,29 @@ export async function upsertPortfolioItemInDb(
 
 export async function deletePortfolioItemInDb(
   itemId: string,
-  storagePath?: string
+  storagePath?: string,
+  imageUrl?: string
 ): Promise<void> {
   const client = getSupabaseClient();
-  const { error } = await client.from('portfolio_items').delete().eq('id', itemId);
+  let error: { message: string } | null = null;
+
+  if (isUuid(itemId)) {
+    const res = await client.from('portfolio_items').delete().eq('id', itemId);
+    error = res.error;
+  } else if (storagePath) {
+    const res = await client
+      .from('portfolio_items')
+      .delete()
+      .eq('storage_path', storagePath);
+    error = res.error;
+  } else if (imageUrl && !imageUrl.startsWith('data:')) {
+    const res = await client
+      .from('portfolio_items')
+      .delete()
+      .eq('image_url', imageUrl);
+    error = res.error;
+  }
+
   if (error) throw new Error(error.message);
   await removeStorageObject(storagePath);
 }
