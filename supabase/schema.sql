@@ -60,8 +60,7 @@ create table if not exists public.portfolio_items (
   description text not null default '',
   image_url text not null,
   storage_path text,
-  before_after text not null default 'finished'
-    check (before_after in ('finished', 'before', 'after')),
+  before_after boolean not null default false,
   sort_order integer not null default 0,
   is_published boolean not null default true,
   created_at timestamptz not null default now()

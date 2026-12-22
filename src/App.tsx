@@ -1124,9 +1124,10 @@ export default function App() {
             };
           }
           const persisted = await upsertPortfolioItemInDb(userId, finalItem);
+          const mergedItem: PortfolioItem = { ...persisted, stage: finalItem.stage };
           setState((prev) => {
             const nextPortfolio = prev.portfolio.map((p) =>
-              p.id === item.id ? persisted : p
+              p.id === item.id ? mergedItem : p
             );
             return {
               ...prev,
@@ -1203,9 +1204,10 @@ export default function App() {
             };
           }
           const persisted = await upsertPortfolioItemInDb(userId, finalItem);
+          const mergedItem: PortfolioItem = { ...persisted, stage: finalItem.stage };
           setState((prev) => {
             const nextPortfolio = prev.portfolio.map((p) =>
-              p.id === updated.id ? persisted : p
+              p.id === updated.id ? mergedItem : p
             );
             return {
               ...prev,

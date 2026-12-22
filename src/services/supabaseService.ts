@@ -206,7 +206,7 @@ interface PortfolioItemRow {
   description: string | null;
   image_url: string;
   storage_path?: string | null;
-  before_after?: string | null;
+  before_after?: boolean | string | null;
   sort_order?: number | null;
   is_published?: boolean | null;
   created_at?: string | null;
@@ -219,7 +219,12 @@ function isUuid(value: string): boolean {
 }
 
 function mapPortfolioItemRow(row: PortfolioItemRow): PortfolioItem {
-  const rawBeforeAfter = row.before_after || 'finished';
+  let stage: PortfolioStage = 'finished';
+  if (typeof row.before_after === 'boolean') {
+    stage = row.before_after ? 'after' : 'finished';
+  } else if (typeof row.before_after === 'string' && VALID_STAGES.has(row.before_after as PortfolioStage)) {
+    stage = row.before_after as PortfolioStage;
+  }
   return {
     id: row.id,
     title: row.title,
@@ -228,9 +233,7 @@ function mapPortfolioItemRow(row: PortfolioItemRow): PortfolioItem {
       : 'plumbing',
     wilaya: row.wilaya?.trim() || undefined,
     description: row.description || '',
-    stage: VALID_STAGES.has(rawBeforeAfter as PortfolioStage)
-      ? (rawBeforeAfter as PortfolioStage)
-      : 'finished',
+    stage,
     imageUrl: isSafeDisplayUrl(row.image_url) || '',
     storagePath: row.storage_path || undefined,
     sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
@@ -850,8 +853,7 @@ export async function upsertPortfolioItemInDb(
     description: item.description.trim(),
     image_url: item.imageUrl,
     storage_path: item.storagePath || null,
-    before_after:
-      item.stage === 'before' || item.stage === 'after' ? item.stage : 'finished',
+    before_after: item.stage === 'before' || item.stage === 'after',
     sort_order: typeof item.sortOrder === 'number' ? item.sortOrder : 0,
     is_published: item.isPublished !== false,
   };
