@@ -32,7 +32,13 @@ import type {
   PublicPortfolioData,
 } from '../types';
 import { getTranslations } from '../i18n';
-import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  buildSupabaseDebugError,
+  clearLastSupabaseError,
+  isSupabaseConfigured,
+  type SupabaseDebugError,
+} from '../lib/supabase';
+import { SupabaseErrorDebug } from './SupabaseErrorDebug';
 import { buildClientCustomQuoteWhatsAppUrl } from '../services/saas';
 import {
   createLeadRequest,
@@ -98,19 +104,28 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
   const [artisans, setArtisans] = useState<DirectoryArtisan[]>([]);
   const [dirLoading, setDirLoading] = useState(true);
   const [dirError, setDirError] = useState<string | null>(null);
+  const [dirErrorDebug, setDirErrorDebug] = useState<SupabaseDebugError | null>(null);
 
   const loadDirectory = useCallback(async () => {
+    clearLastSupabaseError();
     if (!isSupabaseConfigured) {
+      setDirErrorDebug(
+        buildSupabaseDebugError(
+          new Error('VITE_SUPABASE_URL ou VITE_SUPABASE_ANON_KEY manquante / invalide.')
+        )
+      );
       setDirError(t.auth.supabaseMissingDesc);
       setDirLoading(false);
       return;
     }
     setDirLoading(true);
     setDirError(null);
+    setDirErrorDebug(null);
     try {
       const rows = await fetchDirectoryArtisansFromSupabase();
       setArtisans(rows);
     } catch (err) {
+      setDirErrorDebug(buildSupabaseDebugError(err));
       setDirError(err instanceof Error ? err.message : t.auth.networkError);
     } finally {
       setDirLoading(false);
@@ -440,16 +455,19 @@ export const ClientDirectoryView: React.FC<ClientDirectoryViewProps> = ({
             </div>
 
             {dirError && (
-              <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-red-700">
-                <span>{dirError}</span>
-                <button
-                  type="button"
-                  onClick={() => void loadDirectory()}
-                  className="min-h-[38px] px-3 rounded-lg bg-white border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{t.admin.refreshBtn}</span>
-                </button>
+              <div className="rounded-2xl bg-red-50 border border-red-200 p-4 space-y-2 text-xs sm:text-sm text-red-700">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span>{dirError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadDirectory()}
+                    className="min-h-[38px] px-3 rounded-lg bg-white border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{t.admin.refreshBtn}</span>
+                  </button>
+                </div>
+                <SupabaseErrorDebug debug={dirErrorDebug} />
               </div>
             )}
 

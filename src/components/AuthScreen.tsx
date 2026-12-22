@@ -17,7 +17,14 @@ import {
 } from 'lucide-react';
 import type { AccountUser, Language, UserRole } from '../types';
 import { getTranslations } from '../i18n';
-import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  buildSupabaseDebugError,
+  clearLastSupabaseError,
+  getSupabaseRuntimeInfo,
+  isSupabaseConfigured,
+  type SupabaseDebugError,
+} from '../lib/supabase';
+import { SupabaseErrorDebug } from './SupabaseErrorDebug';
 import {
   normalizePhoneDigits,
   SUPER_ADMIN_CONTACT,
@@ -52,6 +59,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [specialty, setSpecialty] = useState('');
   const [city, setCity] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [errorDebug, setErrorDebug] = useState<SupabaseDebugError | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // One-time bootstrap panel — strictly hidden whenever a super_admin row already exists
@@ -86,8 +94,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setErrorDebug(null);
+    clearLastSupabaseError();
 
     if (!isSupabaseConfigured) {
+      const dbg = buildSupabaseDebugError(
+        new Error('VITE_SUPABASE_URL ou VITE_SUPABASE_ANON_KEY manquante / invalide.')
+      );
+      setErrorDebug(dbg);
       setError(t.auth.supabaseMissingDesc);
       return;
     }
@@ -124,20 +138,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             setAdminSetupNeeded(true);
             setAdminSetupPassword(password);
             setError(null);
+            setErrorDebug(null);
           } else {
             setAdminSetupNeeded(false);
             setError(t.auth.invalidCredentials);
           }
         } else if (err.code === 'not_configured') {
+          setErrorDebug(buildSupabaseDebugError(err));
           setError(t.auth.supabaseMissingDesc);
         } else if (err.code === 'invalid_credentials') {
           setError(t.auth.invalidCredentials);
         } else if (err.code === 'duplicate') {
           setError(t.auth.duplicateUser);
         } else {
+          setErrorDebug(buildSupabaseDebugError(err));
           setError(err.message || t.auth.networkError);
         }
       } else {
+        setErrorDebug(buildSupabaseDebugError(err));
         setError(t.auth.networkError);
       }
     } finally {
@@ -148,6 +166,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleBootstrapAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setErrorDebug(null);
+    clearLastSupabaseError();
     if (!adminSetupPassword || adminSetupPassword.length < 6) {
       setError(t.auth.adminSetupMinLength);
       return;
@@ -158,6 +178,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setAdminSetupNeeded(false);
       await onAuthenticated(adminUser);
     } catch (err) {
+      setErrorDebug(buildSupabaseDebugError(err));
       setError(
         err instanceof AuthServiceError
           ? err.message
@@ -209,6 +230,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <p className="text-xs text-amber-800 leading-relaxed">
                   {t.auth.supabaseMissingDesc}
                 </p>
+                <p dir="ltr" className="text-[11px] font-mono text-amber-900 break-all pt-1">
+                  VITE_SUPABASE_URL :{' '}
+                  {getSupabaseRuntimeInfo().defined
+                    ? `OK (${getSupabaseRuntimeInfo().url})`
+                    : 'NON DÉFINIE'}
+                </p>
               </div>
             </div>
           )}
@@ -237,7 +264,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
               {error && (
                 <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
-                  {error}
+                  <div>{error}</div>
+                  <SupabaseErrorDebug debug={errorDebug} />
                 </div>
               )}
 
@@ -262,6 +290,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onClick={() => {
                     setAdminSetupNeeded(false);
                     setError(null);
+                    setErrorDebug(null);
                   }}
                   className="flex-1 min-h-[46px] rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
                 >
@@ -316,7 +345,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
                 {error && (
                   <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
-                    {error}
+                    <div>{error}</div>
+                    <SupabaseErrorDebug debug={errorDebug} />
                   </div>
                 )}
 

@@ -78,9 +78,6 @@ export const DashboardPortfolioSection: React.FC<
   const [stage, setStage] = useState<PortfolioStage>('finished');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
-  const [sourceSiteId, setSourceSiteId] = useState<string | undefined>(
-    undefined
-  );
   const [isCompressing, setIsCompressing] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -98,7 +95,6 @@ export const DashboardPortfolioSection: React.FC<
     setStage(prefillFromSite.stage || 'finished');
     setDescription(prefillFromSite.description || '');
     setImageUrl(prefillFromSite.imageUrl || '');
-    setSourceSiteId(prefillFromSite.siteId);
     setFormOpen(true);
     onConsumePrefill?.();
   }, [prefillFromSite, onConsumePrefill]);
@@ -123,7 +119,6 @@ export const DashboardPortfolioSection: React.FC<
     setStage('finished');
     setDescription('');
     setImageUrl('');
-    setSourceSiteId(undefined);
     setFormOpen(true);
   };
 
@@ -134,7 +129,6 @@ export const DashboardPortfolioSection: React.FC<
     setStage(item.stage);
     setDescription(item.description);
     setImageUrl(item.imageUrl);
-    setSourceSiteId(item.sourceSiteId);
     setFormOpen(true);
   };
 
@@ -165,14 +159,19 @@ export const DashboardPortfolioSection: React.FC<
     e.preventDefault();
     if (!title.trim() || !imageUrl) return;
 
+    const wilaya = state.profile.address.trim() || undefined;
+
     if (editingItem) {
       onUpdatePortfolioItem({
         ...editingItem,
         title: title.trim(),
         category,
+        wilaya: editingItem.wilaya || wilaya,
         stage,
         description: description.trim(),
         imageUrl,
+        sortOrder: editingItem.sortOrder ?? 0,
+        isPublished: editingItem.isPublished !== false,
       });
       setFormOpen(false);
       setEditingItem(null);
@@ -183,12 +182,14 @@ export const DashboardPortfolioSection: React.FC<
       id: generateId('port'),
       title: title.trim(),
       category,
+      wilaya,
       stage,
       description: description.trim(),
       imageUrl,
+      sortOrder: state.portfolio.length,
+      isPublished: true,
       createdAt: formatTodayISO(),
       isDemo: false,
-      sourceSiteId,
     };
     const ok = onAddPortfolioItem(item);
     if (ok) {

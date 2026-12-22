@@ -194,33 +194,47 @@ function mapAppUserRow(row: AppUserRow): AccountUser {
   };
 }
 
+// Exact existing columns of public.portfolio_items:
+// id, artisan_id, title, category, wilaya, description, image_url,
+// storage_path, before_after, sort_order, is_published, created_at
 interface PortfolioItemRow {
   id: string;
   artisan_id: string;
   title: string;
   category: string;
+  wilaya?: string | null;
   description: string | null;
-  stage: string;
   image_url: string;
   storage_path?: string | null;
-  source_site_id?: string | null;
+  before_after?: string | null;
+  sort_order?: number | null;
+  is_published?: boolean | null;
   created_at?: string | null;
 }
 
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    (value || '').trim()
+  );
+}
+
 function mapPortfolioItemRow(row: PortfolioItemRow): PortfolioItem {
+  const rawBeforeAfter = row.before_after || 'finished';
   return {
     id: row.id,
     title: row.title,
     category: VALID_CATEGORIES.has(row.category as CatalogCategory)
       ? (row.category as CatalogCategory)
       : 'plumbing',
+    wilaya: row.wilaya?.trim() || undefined,
     description: row.description || '',
-    stage: VALID_STAGES.has(row.stage as PortfolioStage)
-      ? (row.stage as PortfolioStage)
+    stage: VALID_STAGES.has(rawBeforeAfter as PortfolioStage)
+      ? (rawBeforeAfter as PortfolioStage)
       : 'finished',
     imageUrl: isSafeDisplayUrl(row.image_url) || '',
     storagePath: row.storage_path || undefined,
-    sourceSiteId: row.source_site_id || undefined,
+    sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
+    isPublished: row.is_published !== false,
     createdAt: (row.created_at || formatTodayISO()).slice(0, 10),
     isDemo: false,
   };
@@ -238,6 +252,7 @@ interface CcpPaymentRow {
   ccp_reference?: string | null;
   status: CcpPaymentStatus;
   admin_note?: string | null;
+  created_at?: string | null;
   submitted_at?: string | null;
   reviewed_at?: string | null;
 }
@@ -255,7 +270,7 @@ function mapCcpPaymentRow(row: CcpPaymentRow): CcpPaymentRequest {
     ccpReference: row.ccp_reference || undefined,
     status: row.status || 'pending',
     adminNote: row.admin_note || undefined,
-    submittedAt: (row.submitted_at || formatTodayISO()).slice(0, 10),
+    submittedAt: (row.submitted_at || row.created_at || formatTodayISO()).slice(0, 10),
     reviewedAt: row.reviewed_at ? row.reviewed_at.slice(0, 10) : undefined,
   };
 }
@@ -537,6 +552,18 @@ export async function registerWithSupabase(params: {
 // ============================================================
 // Super Admin: app_users & ccp_payments
 // ============================================================
+export async function fetchAppUserById(userId: string): Promise<AccountUser | null> {
+  if (!isSupabaseConfigured || !userId) return null;
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('app_users')
+    .select(PUBLIC_USER_COLUMNS)
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapAppUserRow(data as AppUserRow) : null;
+}
+
 export async function fetchAllAppUsers(): Promise<AccountUser[]> {
   const client = getSupabaseClient();
   const { data, error } = await client
@@ -552,7 +579,7 @@ export async function fetchAllCcpPayments(): Promise<CcpPaymentRequest[]> {
   const { data, error } = await client
     .from('ccp_payments')
     .select('*')
-    .order('submitted_at', { ascending: false });
+    .order('created_at', { ascending: false });
   if (error) throw new Error(error.message);
   return (data || []).map((row) => mapCcpPaymentRow(row as CcpPaymentRow));
 }
@@ -809,22 +836,40 @@ export async function upsertPortfolioItemInDb(
   artisanId: string,
   item: PortfolioItem
 ): Promise<PortfolioItem> {
+  if (!item.imageUrl || item.imageUrl.startsWith('data:')) {
+    throw new Error(
+      'La photo doit d’abord être envoyée vers le bucket Storage "portfolios" avant l’enregistrement.'
+    );
+  }
   const client = getSupabaseClient();
-  const { data, error } = await client
-    .from('portfolio_items')
-    .upsert({
-      id: item.id,
-      artisan_id: artisanId,
-      title: item.title.trim(),
-      category: item.category,
-      description: item.description.trim(),
-      stage: item.stage,
-      image_url: item.imageUrl,
-      storage_path: item.storagePath || null,
-      source_site_id: item.sourceSiteId || null,
-    })
-    .select('*')
-    .single();
+  const payload = {
+    artisan_id: artisanId,
+    title: item.title.trim(),
+    category: item.category,
+    wilaya: item.wilaya?.trim() || null,
+    description: item.description.trim(),
+    image_url: item.imageUrl,
+    storage_path: item.storagePath || null,
+    before_after:
+      item.stage === 'before' || item.stage === 'after' ? item.stage : 'finished',
+    sort_order: typeof item.sortOrder === 'number' ? item.sortOrder : 0,
+    is_published: item.isPublished !== false,
+  };
+
+  const query = isUuid(item.id)
+    ? client
+        .from('portfolio_items')
+        .update(payload)
+        .eq('id', item.id)
+        .select('*')
+        .single()
+    : client
+        .from('portfolio_items')
+        .insert(payload)
+        .select('*')
+        .single();
+
+  const { data, error } = await query;
   if (error || !data) {
     throw new Error(error?.message || 'Impossible de sauvegarder la réalisation.');
   }

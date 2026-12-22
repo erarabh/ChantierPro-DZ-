@@ -42,7 +42,7 @@ create table if not exists public.ccp_payments (
   status text not null default 'pending'
     check (status in ('pending', 'approved', 'rejected')),
   admin_note text,
-  submitted_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
   reviewed_at timestamptz
 );
 
@@ -51,17 +51,19 @@ create index if not exists idx_ccp_payments_user_id on public.ccp_payments (user
 
 -- 3. Table des réalisations portfolio (photos stockées dans le bucket "portfolios")
 create table if not exists public.portfolio_items (
-  id text primary key,
+  id uuid primary key default gen_random_uuid(),
   artisan_id uuid not null references public.app_users(id) on delete cascade,
   title text not null,
   category text not null
     check (category in ('plumbing', 'electricity', 'painting', 'tiling', 'masonry')),
+  wilaya text,
   description text not null default '',
-  stage text not null default 'finished'
-    check (stage in ('finished', 'before', 'after')),
   image_url text not null,
   storage_path text,
-  source_site_id text,
+  before_after text not null default 'finished'
+    check (before_after in ('finished', 'before', 'after')),
+  sort_order integer not null default 0,
+  is_published boolean not null default true,
   created_at timestamptz not null default now()
 );
 

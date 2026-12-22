@@ -111,10 +111,13 @@ export interface PortfolioItem {
   id: string;
   title: string;
   category: CatalogCategory;
+  wilaya?: string;
   description: string;
   stage: PortfolioStage;
   imageUrl: string;
   storagePath?: string;
+  sortOrder?: number;
+  isPublished?: boolean;
   createdAt: string;
   isDemo?: boolean;
   sourceSiteId?: string;

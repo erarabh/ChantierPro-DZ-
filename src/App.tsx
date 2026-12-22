@@ -15,8 +15,10 @@ import {
   Crown,
   Images,
   LogOut,
+  Loader2,
 } from 'lucide-react';
 import type {
+  AccountRole,
   AccountUser,
   AppState,
   ArtisanProfile,
@@ -65,6 +67,7 @@ import {
   deletePortfolioItemInDb,
   fetchAllAppUsers,
   fetchAllCcpPayments,
+  fetchAppUserById,
   fetchArtisanLeads,
   fetchArtisanWorkspace,
   fetchPortfolioItems,
@@ -93,6 +96,75 @@ import { SuperAdminView } from './components/SuperAdminView';
 import { AuthScreen } from './components/AuthScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { Toast } from './components/Toast';
+
+const SESSION_STORAGE_KEY = 'chantierpro_session_v1';
+
+interface SavedSession {
+  id: string;
+  username: string;
+  role: AccountRole;
+  full_name?: string;
+  phone: string;
+  status: AccountUser['status'];
+  savedAt: string;
+}
+
+function saveSession(user: AccountUser): void {
+  try {
+    const payload: SavedSession = {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      full_name: user.full_name || user.username,
+      phone: user.phone,
+      status: user.status,
+      savedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+function clearSession(): void {
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readSavedSession(): SavedSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedSession>;
+    if (
+      !parsed ||
+      typeof parsed.id !== 'string' ||
+      !parsed.id.trim() ||
+      typeof parsed.username !== 'string' ||
+      (parsed.role !== 'artisan' &&
+        parsed.role !== 'particulier' &&
+        parsed.role !== 'super_admin')
+    ) {
+      clearSession();
+      return null;
+    }
+    return {
+      id: parsed.id,
+      username: parsed.username,
+      role: parsed.role,
+      full_name: typeof parsed.full_name === 'string' ? parsed.full_name : parsed.username,
+      phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+      status: parsed.status || 'free_test',
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    };
+  } catch {
+    clearSession();
+    return null;
+  }
+}
 
 function createInitialMemoryState(): AppState {
   return {
@@ -184,11 +256,18 @@ export default function App() {
       }).isPublicMode
   );
 
-  // In-memory state synced with Supabase (no localStorage persistence for SaaS data)
+  // In-memory state synced with Supabase (only non-sensitive session pointer kept in localStorage)
   const [state, setState] = useState<AppState>(() => createInitialMemoryState());
   const [ccpPayments, setCcpPayments] = useState<CcpPaymentRequest[]>([]);
   const [artisanLeads, setArtisanLeads] = useState<LeadRequest[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
+  const [sessionRestoring, setSessionRestoring] = useState<boolean>(() => {
+    const initialRoute = parsePublicPortfolioRoute({
+      search: window.location.search,
+      hash: window.location.hash,
+    });
+    return !initialRoute.isPublicMode && isSupabaseConfigured && Boolean(readSavedSession());
+  });
 
   const hydratedArtisanIdRef = useRef<string | null>(null);
   const skipNextWorkspaceSaveRef = useRef<boolean>(false);
@@ -341,19 +420,41 @@ export default function App() {
     setState((prev) => ({ ...prev, whatsappLang }));
   };
 
-  // Super Admin loader
+  // Super Admin loader — app_users and ccp_payments load independently
   const refreshAdminData = useCallback(async () => {
     if (!isSupabaseConfigured) return;
     setAdminLoading(true);
     try {
-      const [usersRows, paymentRows] = await Promise.all([
+      const [usersRes, paymentsRes] = await Promise.allSettled([
         fetchAllAppUsers(),
         fetchAllCcpPayments(),
       ]);
-      setState((prev) => ({ ...prev, saasUsers: usersRows }));
-      setCcpPayments(paymentRows);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : t.auth.networkError);
+
+      const errors: string[] = [];
+      if (usersRes.status === 'fulfilled') {
+        setState((prev) => ({ ...prev, saasUsers: usersRes.value }));
+      } else {
+        errors.push(
+          usersRes.reason instanceof Error
+            ? `app_users: ${usersRes.reason.message}`
+            : t.auth.networkError
+        );
+      }
+
+      if (paymentsRes.status === 'fulfilled') {
+        setCcpPayments(paymentsRes.value);
+      } else {
+        setCcpPayments([]);
+        errors.push(
+          paymentsRes.reason instanceof Error
+            ? `ccp_payments: ${paymentsRes.reason.message}`
+            : t.auth.networkError
+        );
+      }
+
+      if (errors.length > 0) {
+        notify(errors.join(' · '));
+      }
     } finally {
       setAdminLoading(false);
     }
@@ -361,7 +462,8 @@ export default function App() {
 
   // Unified Supabase Authentication handler
   const handleAuthenticated = useCallback(
-    async (user: AccountUser) => {
+    async (user: AccountUser, options?: { silent?: boolean }) => {
+      saveSession(user);
       setSettingsOpen(false);
       setUpgradeOpen(false);
       setGuideOpen(false);
@@ -376,7 +478,9 @@ export default function App() {
           currentUserId: user.id,
           saasUsers: [user],
         }));
-        notify(t.auth.welcomeBack(user.full_name || user.username));
+        if (!options?.silent) {
+          notify(t.auth.welcomeBack(user.full_name || user.username));
+        }
         await refreshAdminData();
         return;
       }
@@ -393,7 +497,9 @@ export default function App() {
           currentUserId: user.id,
           saasUsers: [user],
         }));
-        notify(t.auth.welcomeBack(user.full_name || user.username));
+        if (!options?.silent) {
+          notify(t.auth.welcomeBack(user.full_name || user.username));
+        }
         return;
       }
 
@@ -505,10 +611,69 @@ export default function App() {
 
       hydratedArtisanIdRef.current = user.id;
       setActiveTab('dashboard');
-      notify(t.auth.welcomeBack(user.full_name || user.username));
+      if (!options?.silent) {
+        notify(t.auth.welcomeBack(user.full_name || user.username));
+      }
     },
     [notify, refreshAdminData, t.auth.networkError, t.auth.welcomeBack]
   );
+
+  // Keep latest callbacks accessible from mount-only session restoration effect
+  const sessionRestoreDepsRef = useRef({
+    handleAuthenticated,
+    notify,
+    isPublicMode: publicRoute.isPublicMode,
+    networkError: t.auth.networkError,
+  });
+  sessionRestoreDepsRef.current = {
+    handleAuthenticated,
+    notify,
+    isPublicMode: publicRoute.isPublicMode,
+    networkError: t.auth.networkError,
+  };
+
+  // Restore & revalidate saved session on startup before displaying AuthScreen
+  useEffect(() => {
+    const { isPublicMode, notify: notifyFn, handleAuthenticated: authFn, networkError } =
+      sessionRestoreDepsRef.current;
+
+    if (isPublicMode || !isSupabaseConfigured) {
+      setSessionRestoring(false);
+      return;
+    }
+
+    const saved = readSavedSession();
+    if (!saved) {
+      setSessionRestoring(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const freshUser = await fetchAppUserById(saved.id);
+        if (cancelled) return;
+        if (!freshUser) {
+          clearSession();
+          return;
+        }
+        await authFn(freshUser, { silent: true });
+      } catch (err) {
+        if (!cancelled) {
+          clearSession();
+          notifyFn(err instanceof Error ? err.message : networkError);
+        }
+      } finally {
+        if (!cancelled) {
+          setSessionRestoring(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Client handlers
   const handleSaveClient = (client: Client, isNew: boolean) => {
@@ -939,7 +1104,13 @@ export default function App() {
     if (isSupabaseConfigured && userId) {
       (async () => {
         try {
-          let finalItem: PortfolioItem = { ...item, isDemo: false };
+          let finalItem: PortfolioItem = {
+            ...item,
+            wilaya: item.wilaya || state.profile.address.trim() || undefined,
+            sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : 0,
+            isPublished: item.isPublished !== false,
+            isDemo: false,
+          };
           if (finalItem.imageUrl && finalItem.imageUrl.startsWith('data:')) {
             const uploaded = await uploadImageToPortfoliosBucket(
               userId,
@@ -1012,7 +1183,13 @@ export default function App() {
     if (isSupabaseConfigured && userId) {
       (async () => {
         try {
-          let finalItem: PortfolioItem = { ...updated, isDemo: false };
+          let finalItem: PortfolioItem = {
+            ...updated,
+            wilaya: updated.wilaya || state.profile.address.trim() || undefined,
+            sortOrder: typeof updated.sortOrder === 'number' ? updated.sortOrder : 0,
+            isPublished: updated.isPublished !== false,
+            isDemo: false,
+          };
           if (finalItem.imageUrl && finalItem.imageUrl.startsWith('data:')) {
             const uploaded = await uploadImageToPortfoliosBucket(
               userId,
@@ -1170,6 +1347,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    clearSession();
     hydratedArtisanIdRef.current = null;
     setCcpPayments([]);
     setArtisanLeads([]);
@@ -1351,6 +1529,18 @@ export default function App() {
         isLoading={publicLoading}
         initialLanguage="fr"
       />
+    );
+  }
+
+  // Session revalidation gate before showing login screen
+  if (sessionRestoring) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3 text-slate-600">
+          <Loader2 className="w-7 h-7 animate-spin text-[#F97316]" />
+          <p className="text-sm font-semibold text-[#1E293B]">ChantierPro DZ</p>
+        </div>
+      </div>
     );
   }
 
