@@ -1,4 +1,5 @@
 import type {
+  AccountRole,
   AccountUser,
   AppState,
   DirectoryArtisan,
@@ -7,6 +8,26 @@ import type {
   UserRole,
 } from '../types';
 import { formatPhoneForWhatsApp } from '../utils/format';
+
+export function isClientRole(role: unknown): boolean {
+  const r = String(role || '').trim().toLowerCase();
+  return r === 'particulier' || r === 'client';
+}
+
+export function normalizeAccountRole(raw: unknown): AccountRole {
+  const r = String(raw || '').trim().toLowerCase();
+  if (r === 'super_admin') return 'super_admin';
+  if (r === 'artisan') return 'artisan';
+  return 'particulier';
+}
+
+export function normalizeDbUserRole(
+  role: UserRole | 'client'
+): 'artisan' | 'client' {
+  return String(role || '').trim().toLowerCase() === 'artisan'
+    ? 'artisan'
+    : 'client';
+}
 
 export const SUPER_ADMIN_CONTACT = {
   username: 'Rabeh',

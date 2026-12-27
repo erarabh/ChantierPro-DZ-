@@ -11,7 +11,8 @@ create table if not exists public.app_users (
   username text not null unique,
   phone text not null,
   password_hash text not null,
-  role text not null check (role in ('artisan', 'particulier', 'super_admin')),
+  role text not null
+    constraint app_users_role_check check (role in ('artisan', 'client', 'particulier', 'super_admin')),
   subscription_status text not null default 'free_test'
     check (subscription_status in ('free_test', 'pending_verification', 'active_pro', 'expired')),
   plan_code text,

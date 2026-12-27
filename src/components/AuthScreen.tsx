@@ -26,6 +26,7 @@ import {
 } from '../lib/supabase';
 import { SupabaseErrorDebug } from './SupabaseErrorDebug';
 import {
+  normalizeDbUserRole,
   normalizePhoneDigits,
   SUPER_ADMIN_CONTACT,
 } from '../services/saas';
@@ -120,13 +121,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         const user = await loginWithSupabase(trimmedUser, phone, password);
         await onAuthenticated(user);
       } else {
+        const normalizedRole = normalizeDbUserRole(role);
         const user = await registerWithSupabase({
           username: trimmedUser,
           phone: phone.trim(),
           password,
-          role,
+          role: normalizedRole,
           fullName: trimmedUser,
-          specialty: role === 'artisan' ? specialty.trim() : undefined,
+          specialty: normalizedRole === 'artisan' ? specialty.trim() : undefined,
           city: city.trim() || undefined,
         });
         await onAuthenticated(user);

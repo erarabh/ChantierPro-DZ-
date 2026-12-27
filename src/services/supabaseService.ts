@@ -33,6 +33,8 @@ import {
 import {
   addDaysToIsoDate,
   isSubscriptionActivePro,
+  normalizeAccountRole,
+  normalizeDbUserRole,
   normalizePhoneDigits,
   SUPER_ADMIN_CONTACT,
 } from './saas';
@@ -150,7 +152,7 @@ interface AppUserRow {
   username: string;
   phone: string;
   password_hash?: string;
-  role: AccountRole;
+  role: string;
   subscription_status: SubscriptionStatus;
   plan_code?: string | null;
   full_name?: string | null;
@@ -173,7 +175,7 @@ function mapAppUserRow(row: AppUserRow): AccountUser {
   return {
     id: row.id,
     username: row.username,
-    role: row.role,
+    role: normalizeAccountRole(row.role),
     name: displayName,
     full_name: displayName,
     specialty,
@@ -450,7 +452,7 @@ export async function registerWithSupabase(params: {
   username: string;
   phone: string;
   password: string;
-  role: UserRole;
+  role: UserRole | 'client';
   fullName?: string;
   specialty?: string;
   city?: string;
@@ -494,29 +496,47 @@ export async function registerWithSupabase(params: {
 
   const passwordHash = await hashPassword(params.password);
   const cleanFullName = params.fullName?.trim() || cleanUser;
-  const cleanSpecialty = params.role === 'artisan' ? params.specialty?.trim() || null : null;
+  const primaryDbRole = normalizeDbUserRole(params.role);
+  const cleanSpecialty = primaryDbRole === 'artisan' ? params.specialty?.trim() || null : null;
   const cleanWilaya = params.city?.trim() || null;
 
-  const { data, error } = await client
+  const insertPayload = {
+    username: cleanUser,
+    phone: cleanPhone,
+    password_hash: passwordHash,
+    role: primaryDbRole,
+    subscription_status: 'free_test',
+    plan_code: null,
+    full_name: cleanFullName,
+    specialty: cleanSpecialty,
+    wilaya: cleanWilaya,
+    avatar_url: null,
+    bio: params.bio?.trim() || null,
+    expires_at: null,
+    activated_at: null,
+    activated_by: null,
+  };
+
+  let { data, error } = await client
     .from('app_users')
-    .insert({
-      username: cleanUser,
-      phone: cleanPhone,
-      password_hash: passwordHash,
-      role: params.role,
-      subscription_status: 'free_test',
-      plan_code: null,
-      full_name: cleanFullName,
-      specialty: cleanSpecialty,
-      wilaya: cleanWilaya,
-      avatar_url: null,
-      bio: params.bio?.trim() || null,
-      expires_at: null,
-      activated_at: null,
-      activated_by: null,
-    })
+    .insert(insertPayload)
     .select(PUBLIC_USER_COLUMNS)
     .single();
+
+  // Compatibility fallback if the DB check constraint allows 'particulier' instead of 'client'
+  if (
+    error &&
+    primaryDbRole === 'client' &&
+    (error.code === '23514' || /app_users_role_check/i.test(error.message || ''))
+  ) {
+    const retry = await client
+      .from('app_users')
+      .insert({ ...insertPayload, role: 'particulier' })
+      .select(PUBLIC_USER_COLUMNS)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error || !data) {
     if (error?.code === '23505') {

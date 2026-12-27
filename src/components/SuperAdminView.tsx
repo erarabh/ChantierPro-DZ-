@@ -24,6 +24,7 @@ import type {
 } from '../types';
 import { getTranslations } from '../i18n';
 import {
+  isClientRole,
   isSubscriptionActivePro,
   SAAS_ADMIN_PAYMENT_CONFIG,
   SUPER_ADMIN_CONTACT,
@@ -132,7 +133,10 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
     return sorted.filter((u) => {
       if (statusFilter !== 'all' && u.status !== statusFilter) return false;
-      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+      if (roleFilter !== 'all') {
+        if (roleFilter === 'artisan' && u.role !== 'artisan') return false;
+        if (isClientRole(roleFilter) && !isClientRole(u.role)) return false;
+      }
       if (!q) return true;
       const phoneDigits = u.phone.replace(/\D/g, '');
       return (

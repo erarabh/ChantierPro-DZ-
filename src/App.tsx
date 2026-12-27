@@ -60,7 +60,9 @@ import {
 } from './services/publicPortfolio';
 import {
   getCurrentAccountUser,
+  isClientRole,
   isSubscriptionActivePro,
+  normalizeAccountRole,
 } from './services/saas';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
@@ -139,14 +141,16 @@ function readSavedSession(): SavedSession | null {
     const raw = localStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedSession>;
+    const rawRole = String(parsed.role || '').trim().toLowerCase();
     if (
       !parsed ||
       typeof parsed.id !== 'string' ||
       !parsed.id.trim() ||
       typeof parsed.username !== 'string' ||
-      (parsed.role !== 'artisan' &&
-        parsed.role !== 'particulier' &&
-        parsed.role !== 'super_admin')
+      (rawRole !== 'artisan' &&
+        rawRole !== 'particulier' &&
+        rawRole !== 'client' &&
+        rawRole !== 'super_admin')
     ) {
       clearSession();
       return null;
@@ -154,7 +158,7 @@ function readSavedSession(): SavedSession | null {
     return {
       id: parsed.id,
       username: parsed.username,
-      role: parsed.role,
+      role: normalizeAccountRole(rawRole),
       full_name: typeof parsed.full_name === 'string' ? parsed.full_name : parsed.username,
       phone: typeof parsed.phone === 'string' ? parsed.phone : '',
       status: parsed.status || 'free_test',
@@ -485,7 +489,7 @@ export default function App() {
         return;
       }
 
-      if (user.role === 'particulier') {
+      if (isClientRole(user.role)) {
         hydratedArtisanIdRef.current = null;
         setCcpPayments([]);
         setArtisanLeads([]);
