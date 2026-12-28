@@ -110,8 +110,8 @@ export function buildQuoteWhatsAppMessage(
 
   if (msgLang === 'darija') {
     const lines = [
-      `السلام عليكم خويا/أختي ${client.name}`,
-      `هاو ليك ${quote.invoiceNumber ? 'الفاكتورة' : 'الدوفي'} (${docLabel}) تاع : *${quote.title}*`,
+      `السلام عليكم`,
+      `${quote.invoiceNumber ? 'الفاتورة' : 'عرض السعر'} (${docLabel}) : *${quote.title}*`,
       ``,
       linesSummary + extraCount,
       ``,
