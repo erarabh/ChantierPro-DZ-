@@ -76,6 +76,10 @@ export function formatPaymentDetails(profile: ArtisanProfile): string {
   return ccp;
 }
 
+function formatWhatsAppAmountAr(amount: number): string {
+  return `\u200E${formatDZD(amount, 'ar')}`;
+}
+
 export function buildQuoteWhatsAppMessage(
   quote: Quote,
   client: Client,
@@ -88,14 +92,21 @@ export function buildQuoteWhatsAppMessage(
   );
   const docLabel = quote.invoiceNumber ? quote.invoiceNumber : quote.number;
   const paymentDetails = formatPaymentDetails(profile);
+  const fmtAmount = (value: number) =>
+    msgLang === 'darija' ? formatWhatsAppAmountAr(value) : formatDZD(value, 'fr');
   const linesSummary = quote.lines
     .slice(0, 6)
     .map(
       (l) =>
-        `• ${l.description} (${l.quantity} ${l.unit}) : ${formatDZD(l.quantity * l.unitPrice, 'fr')}`
+        `• ${l.description} (${l.quantity} ${l.unit}) : ${fmtAmount(l.quantity * l.unitPrice)}`
     )
     .join('\n');
-  const extraCount = quote.lines.length > 6 ? `\n(+${quote.lines.length - 6} autres lignes)` : '';
+  const extraCount =
+    quote.lines.length > 6
+      ? msgLang === 'darija'
+        ? `\n(+${quote.lines.length - 6} بنود أخرى)`
+        : `\n(+${quote.lines.length - 6} autres lignes)`
+      : '';
 
   if (msgLang === 'darija') {
     const lines = [
@@ -104,15 +115,15 @@ export function buildQuoteWhatsAppMessage(
       ``,
       linesSummary + extraCount,
       ``,
-      `*المجموع الكلي* : ${formatDZD(totalTTC, 'fr')}`,
-      `*العربون المطلوب (${quote.depositPercent}%)* : ${formatDZD(depositAmount, 'fr')}`,
+      `*المجموع الكلي* : ${formatWhatsAppAmountAr(totalTTC)}`,
+      `*العربون المطلوب (${quote.depositPercent}%)* : ${formatWhatsAppAmountAr(depositAmount)}`,
     ];
     if (paymentDetails) {
       lines.push(`*BaridiMob / CCP* : ${paymentDetails}`);
     }
     lines.push(
       ``,
-      `إلا عجبك الحال قول لي باش نبرمجوا وقت البداية إن شاء الله.`,
+      `إذا انت موافق الرجاء الاتصال بنا للشروع في وضع برنامج شغل`,
       `بارك الله فيك،`,
       `${profile.businessName} — ${profile.phone}`
     );
@@ -272,7 +283,7 @@ export function buildQuoteFollowUpWhatsAppUrl(
     msgLang === 'darija'
       ? [
           `Salam ${client.name}, nchallah tkoun bikhier.`,
-          `Habbit nsaqsik برك إلا شفت الدوفي *${quote.number}* تاع *${quote.title}* (${formatDZD(totalTTC, 'fr')}).`,
+          `Habbit nsaqsik برك إلا شفت الدوفي *${quote.number}* تاع *${quote.title}* (${formatWhatsAppAmountAr(totalTTC)}).`,
           `Ila 3endek ay soual wela habbit nbeddlou haja, rani hna. Yaatik saha.`,
           `${profile.businessName} — ${profile.phone}`,
         ].join('\n')
